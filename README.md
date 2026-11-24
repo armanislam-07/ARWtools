@@ -1,0 +1,53 @@
+# Sony RX100 RAW toolchain
+
+Develop Sony RX100 `.ARW` files individually or in batches from the terminal. The pipeline uses [rawpy and LibRaw](https://pypi.org/project/rawpy/) for decoding, demosaicing, camera color conversion, and RAW orientation.
+
+## Example from the RX100 VII
+
+The comparison sheet shows six treatments of `ex/_DSC7700.ARW`.
+
+![Comparison sheet showing a neutral render and five color grades of the same RX100 VII photo](ex/comparison.png)
+
+| Neutral | Warm Golden | Cool Editorial |
+| --- | --- | --- |
+| ![Neutral render](ex/previews/00_neutral.jpg) | ![Warm Golden render](ex/previews/01_warm_golden.jpg) | ![Cool Editorial render](ex/previews/02_cool_editorial.jpg) |
+| **Teal & Amber** | **Faded Film** | **Black & White** |
+| ![Teal & Amber render](ex/previews/03_teal_amber.jpg) | ![Faded Film render](ex/previews/04_faded_film.jpg) | ![Black & White render](ex/previews/05_black_white.jpg) |
+
+Generate the individual looks and a new comparison sheet from the same RAW with:
+
+```sh
+.venv/bin/python develop.py ex/_DSC7700.ARW --looks -o outputs/examples
+```
+
+## Setup
+
+Run from the project directory using Python 3.11 or newer.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+## Develop photos
+
+```sh
+# Full-resolution 16-bit sRGB TIFF
+.venv/bin/python develop.py /path/to/DSC00001.ARW
+
+# Batch JPEG export, including subfolders
+.venv/bin/python develop.py /path/to/photos --recursive --format jpg -o exports
+
+# Neutral PNG, five graded PNGs, comparison sheet, and reusable .cube LUTs
+.venv/bin/python develop.py /path/to/DSC00001.ARW --format png --looks --ev 0.5
+```
+
+Each photo gets a folder named after its file stem under `outputs/` or the directory supplied with `-o`. Use separate output roots for batches containing different photos with the same filename. A nonempty photo folder is skipped with an error unless you pass `--overwrite`. If an export is interrupted, rerun with `--overwrite` to rebuild that photo's exports. The command continues processing the batch after an individual conversion error and returns a nonzero status if any file fails.
+
+The default uses as-shot white balance, zero exposure adjustment, and full resolution. Use `--white-balance auto` or `--white-balance daylight` to change white balance, `--ev` for exposure (−2 to +3 stops), or `--half-size` for faster proofs. All image exports embed an sRGB profile. The TIFF has 16 bits per channel, while JPEG and PNG exports have 8. The tool leaves the original ARWs intact. Exports omit camera EXIF, GPS, and manufacturer lens corrections.
+
+The five looks are Warm Golden, Cool Editorial, Teal & Amber, Faded Film, and Black & White. Apply their 33³ LUTs to developed, display-encoded sRGB images.
+
+```sh
+.venv/bin/python develop.py --help
+```

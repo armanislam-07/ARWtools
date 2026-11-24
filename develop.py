@@ -1,43 +1,128 @@
+"""Develop Sony ARW files with LibRaw."""
+import argparse
+from functools import partial
 from pathlib import Path
-import numpy as np
-from PIL import Image, ImageCms, ImageDraw, ImageFont
-out=Path('outputs'); out.mkdir(exist_ok=True)
-b=Path('_DSC7700.ARW').read_bytes()
-# Sony ARW2: two interleaved 16-sample blocks per 32-pixel group.
-blocks=np.frombuffer(b,dtype=np.uint8,offset=503808,count=5504*3672).reshape(3672,172,2,16)
-bits=np.unpackbits(blocks,axis=-1,bitorder='little')
-def field(start,n):return (bits[...,start:start+n].astype(np.uint16)*(1<<np.arange(n,dtype=np.uint16))).sum(-1).astype(np.int32)
-hi,lo,ih,il=field(0,11),field(11,11),field(22,4),field(26,4)
-shift=np.zeros_like(hi)
-for s in range(4):shift+=(hi-lo >= (128<<s))
-a=np.empty((*hi.shape,16),np.int32); cursor=np.zeros_like(hi)
-vals=np.stack([field(30+7*k,7) for k in range(14)],axis=-1)
-for i in range(16):
- v=np.take_along_axis(vals,np.minimum(cursor,13)[...,None],axis=-1)[...,0]
- v=np.minimum((v<<shift)+lo,hi)
- a[...,i]=np.where(i==ih,hi,np.where(i==il,lo,v));cursor+=((i!=ih)&(i!=il))
-raw=a.transpose(0,1,3,2).reshape(3672,5504)*2
-curve=np.zeros(4096,np.float32);ends=[0,2000,2600,3225,3525,4095]
-for k in range(5):
- for j in range(ends[k]+1,ends[k+1]+1):curve[j]=curve[j-1]+(1<<k)
-raw=np.maximum(curve[np.clip(raw,0,4095)]-800,0)/15580
-# Bilinear demosaic, camera white balance, native crop, and EXIF orientation.
-rgb=np.zeros((*raw.shape,3),np.float32)
-for c,(yy,xx),gain in [(0,(0,0),2668/1024),(2,(1,1),1432/1024)]:
- v=np.zeros_like(raw);m=np.zeros_like(raw);v[yy::2,xx::2]=raw[yy::2,xx::2];m[yy::2,xx::2]=1
- p=np.pad(v,1,mode='edge');q=np.pad(m,1,mode='edge');num=np.zeros_like(v);den=np.zeros_like(v)
- for y in range(3):
-  for x in range(3):
-   w=(2 if y==1 else 1)*(2 if x==1 else 1);num+=w*p[y:y+3672,x:x+5504];den+=w*q[y:y+3672,x:x+5504]
- rgb[...,c]=num/np.maximum(den,1)*gain
-v=raw.copy();v[0::2,0::2]=0;v[1::2,1::2]=0
-p=np.pad(v,1,mode='edge');g=(p[:-2,1:-1]+p[2:,1:-1]+p[1:-1,:-2]+p[1:-1,2:])/4
-mask=np.indices(raw.shape).sum(0)%2==1;rgb[...,1]=np.where(mask,raw,g)
-# Approximate camera-to-sRGB matrix for RX100 VII, followed by sRGB transfer.
-xyz_to_cam=np.array([[.7325,-.2321,-.0596],[-.3494,1.1699,.1838],[-.0455,.1096,.6046]])
-srgb_to_xyz=np.array([[.4124564,.3575761,.1804375],[.2126729,.7151522,.072175],[.0193339,.119192,.9503041]])
-mat=xyz_to_cam@srgb_to_xyz;mat=mat/mat.sum(1)[:,None]
-rgb=rgb@np.linalg.inv(mat).T
-rgb=np.clip(rgb*1.5,0,1);rgb=np.where(rgb<=.0031308,rgb*12.92,1.055*rgb**(1/2.4)-.055)
-rgb=np.rot90(rgb[12:3660,12:5484],k=3)
-Image.fromarray(np.uint8(np.clip(rgb,0,1)*255)).save(out/'00_neutral.png')
+import sys
+from tempfile import NamedTemporaryFile
+
+
+def write_output(destination, save, *, overwrite):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=destination.parent, suffix=destination.suffix, delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        save(temporary)
+        if overwrite:
+            temporary.replace(destination)
+        else:
+            destination.hardlink_to(temporary)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def collect_sources(inputs, recursive):
+    sources = set()
+    for path in inputs:
+        if path.is_dir():
+            entries = path.rglob("*") if recursive else path.iterdir()
+            matches = {entry.resolve() for entry in entries
+                       if entry.suffix.lower() == ".arw" and entry.is_file()}
+            if not matches:
+                raise ValueError(f"No ARW files found in {path}")
+            sources.update(matches)
+        elif path.is_file() and path.suffix.lower() == ".arw":
+            sources.add(path.resolve())
+        else:
+            raise ValueError(f"Expected an ARW file or directory: {path}")
+    return sorted(sources)
+
+
+def develop(source, directory, args, profile, write):
+    import rawpy
+    from PIL import Image
+
+    with rawpy.imread(str(source)) as raw:
+        rgb = raw.postprocess(
+            use_camera_wb=args.white_balance == "camera",
+            use_auto_wb=args.white_balance == "auto",
+            no_auto_bright=True,
+            exp_shift=2 ** args.ev,
+            gamma=(2.4, 12.92),
+            output_color=rawpy.ColorSpace.sRGB,
+            output_bps=16 if args.format == "tiff" else 8,
+            half_size=args.half_size,
+        )
+
+    destination = directory / f"00_neutral.{args.format}"
+    if args.format == "tiff":
+        import tifffile
+
+        write(destination, lambda path: tifffile.imwrite(
+            path, rgb, photometric="rgb", iccprofile=profile, metadata=None
+        ))
+        if args.looks:
+            rgb = ((rgb.astype("uint32") + 128) // 257).astype("uint8")
+    else:
+        image = Image.fromarray(rgb)
+        options = {"quality": 95, "subsampling": 0} if args.format == "jpg" else {}
+        write(destination, lambda path: image.save(path, icc_profile=profile, **options))
+
+    if args.looks:
+        from grade import export_looks, export_luts
+
+        export_looks(Image.fromarray(rgb), directory, profile, write)
+        export_luts(directory / "luts", write)
+    print(f"{source} -> {destination}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inputs", type=Path, nargs="+", help="ARW files or directories")
+    parser.add_argument("-o", "--output", type=Path, default=Path("outputs"))
+    parser.add_argument("--format", choices=("tiff", "jpg", "png"), default="tiff",
+                        help="Neutral export format (default: 16-bit TIFF)")
+    parser.add_argument("--ev", type=float, default=0, help="Exposure adjustment in stops (-2 to 3)")
+    parser.add_argument("--white-balance", choices=("camera", "auto", "daylight"), default="camera")
+    parser.add_argument("--recursive", action="store_true", help="Search input directories recursively")
+    parser.add_argument("--half-size", action="store_true", help="Develop at half resolution")
+    parser.add_argument("--looks", action="store_true", help="Export five looks, a contact sheet, and LUTs")
+    parser.add_argument("--overwrite", action="store_true", help="Replace existing exports")
+    args = parser.parse_args()
+    if not -2 <= args.ev <= 3:
+        parser.error("--ev must be between -2 and 3")
+
+    try:
+        sources = collect_sources(args.inputs, args.recursive)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    names = [source.stem.casefold() for source in sources]
+    if any(name in {".", ".."} for name in names):
+        parser.error("ARW basenames must be usable as output folder names.")
+    if len(set(names)) != len(names):
+        parser.error("ARW basenames must be unique within a batch. Use separate output folders.")
+
+    try:
+        import rawpy
+        from PIL import ImageCms
+    except ImportError as error:
+        parser.exit(1, f"{error}. Install dependencies with python -m pip install -r requirements.txt\n")
+
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    write = partial(write_output, overwrite=args.overwrite)
+    failed = 0
+    for source in sources:
+        directory = args.output / source.stem
+        try:
+            if not args.overwrite and directory.exists() and any(directory.iterdir()):
+                raise FileExistsError(f"{directory} contains exports. Use --overwrite or another output folder.")
+            develop(source, directory, args, profile, write)
+        except (rawpy.LibRawError, OSError, ValueError, ImportError) as error:
+            print(f"{source}: {error}", file=sys.stderr)
+            failed += 1
+
+    return int(failed > 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

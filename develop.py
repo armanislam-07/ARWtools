@@ -37,22 +37,27 @@ def collect_sources(inputs, recursive):
     return sorted(sources)
 
 
-def develop(source, directory, args, profile, write):
+def decode_raw(source, *, white_balance, ev, half_size, output_bps=8):
     import rawpy
-    from PIL import Image
 
     with rawpy.imread(str(source)) as raw:
-        rgb = raw.postprocess(
-            use_camera_wb=args.white_balance == "camera",
-            use_auto_wb=args.white_balance == "auto",
+        return raw.postprocess(
+            use_camera_wb=white_balance == "camera",
+            use_auto_wb=white_balance == "auto",
             no_auto_bright=True,
-            exp_shift=2 ** args.ev,
+            exp_shift=2 ** ev,
             gamma=(2.4, 12.92),
             output_color=rawpy.ColorSpace.sRGB,
-            output_bps=16 if args.format == "tiff" else 8,
-            half_size=args.half_size,
+            output_bps=output_bps,
+            half_size=half_size,
         )
 
+
+def develop(source, directory, args, profile, write):
+    from PIL import Image
+
+    rgb = decode_raw(source, white_balance=args.white_balance, ev=args.ev,
+                     half_size=args.half_size, output_bps=16 if args.format == "tiff" else 8)
     destination = directory / f"00_neutral.{args.format}"
     if args.format == "tiff":
         import tifffile

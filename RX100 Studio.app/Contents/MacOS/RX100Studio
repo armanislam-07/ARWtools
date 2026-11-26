@@ -1,0 +1,8 @@
+#!/bin/bash
+set -e
+cd -- "$(dirname -- "$0")/../../.."
+if [[ ! -x .venv/bin/python ]] || ! .venv/bin/python -c 'import tkinter, PIL, rawpy, tifffile' ; then
+    /usr/bin/osascript -e 'display alert "RX100 Studio needs setup" message "Follow the Setup section in README.md, then reopen RX100 Studio."'
+    exit 1
+fi
+exec .venv/bin/python desktop.py

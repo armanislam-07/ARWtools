@@ -4,7 +4,9 @@ Develop Sony RX100 `.ARW` files individually or in batches from the terminal. Th
 
 ## RX100 Studio
 
-After setup, open **RX100 Studio.app** from the project folder on macOS, or run the desktop workspace directly:
+![RX100 Studio on macOS showing the project bin, Teal & Amber preview, look strip, and adjustments](docs/screenshots/rx100-studio-workspace.png)
+
+On macOS, follow [Setup](#setup), then open **RX100 Studio.app** from the project folder. You can also launch the desktop workspace from Terminal.
 
 ```sh
 .venv/bin/python desktop.py
@@ -13,6 +15,22 @@ After setup, open **RX100 Studio.app** from the project folder on macOS, or run 
 The desktop workspace requires a Python build with Tk support. It opens with the bundled example so you can try the controls immediately. Use **Import files** to select ARWs, or **Add folder** to find them in a folder and its subfolders. Select a photo in **Project**, adjust white balance and exposure, and pick a look below the preview. **Show neutral** compares the look against the same RAW adjustments. Drag the image to pan when zoomed in.
 
 Export the selected photo or all imported photos using the current adjustments. Neutral exports support 16-bit TIFF, JPEG, and PNG. An individual color look exports as JPEG or PNG. **All looks + LUTs** also writes five graded PNGs, a comparison sheet, and reusable LUTs. Choose an empty destination or a new folder for repeat exports.
+
+![RX100 Studio export dialog showing photo scope, treatment, format, and resolution options](docs/screenshots/rx100-studio-export.png)
+
+### Windows setup
+
+1. Install 64-bit Python 3.12 with Tkinter from [Python for Windows](https://www.python.org/downloads/windows/).
+2. Open PowerShell in the project folder containing `desktop.py` and `requirements.txt`.
+3. Create a Windows virtual environment, install the dependencies, and launch Studio.
+
+   ```powershell
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   .\.venv\Scripts\python.exe desktop.py
+   ```
+
+Run the last command again whenever you want to reopen Studio. The commands run the virtual environment's Python directly, so you can use them without activating it. If Studio reports a Tkinter error, run `.\.venv\Scripts\python.exe -m tkinter` to check that your Python installation can open a Tk window.
 
 ## Example from the RX100 VII
 
@@ -34,7 +52,7 @@ Generate the individual looks and a new comparison sheet from the same RAW with:
 
 ## Setup
 
-Run from the project directory using Python 3.11 or newer.
+On macOS or Linux, run from the project directory using Python 3.11 or newer. On Windows, follow [Windows setup](#windows-setup).
 
 ```sh
 python3 -m venv .venv

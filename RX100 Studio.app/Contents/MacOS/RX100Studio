@@ -1,8 +1,18 @@
 #!/bin/bash
 set -e
 cd -- "$(dirname -- "$0")/../../.."
-if [[ ! -x .venv/bin/python ]] || ! .venv/bin/python -c 'import tkinter, PIL, rawpy, tifffile' ; then
-    /usr/bin/osascript -e 'display alert "RX100 Studio needs setup" message "Follow the Setup section in README.md, then reopen RX100 Studio."'
+python=(.venv/bin/python)
+if [[ "$(/usr/bin/uname -m)" == arm64 ||
+      "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" == 1 ]]; then
+    python=(/usr/bin/arch -arm64 "${python[@]}")
+fi
+
+if ! detail=$("${python[@]}" -c 'import tkinter, PIL.ImageTk, rawpy, tifffile' 2>&1); then
+    /usr/bin/osascript -e 'on run argv' \
+        -e 'display alert "RX100 Studio needs setup" message (item 1 of argv)' \
+        -e 'end run' "Follow the Setup section in README.md, then reopen RX100 Studio.
+
+${detail##*$'\n'}"
     exit 1
 fi
-exec .venv/bin/python desktop.py
+exec "${python[@]}" desktop.py

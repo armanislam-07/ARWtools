@@ -6,6 +6,19 @@ Develop Sony RX100 `.ARW` files individually or in batches from the terminal. Th
 
 ![RX100 Studio on macOS showing the project bin, Teal & Amber preview, look strip, and adjustments](docs/screenshots/rx100-studio-workspace.png)
 
+### Download the desktop app
+
+The desktop release bundles Python and the RAW processing libraries. Download the ZIP for your platform and extract it. [GitHub Releases](https://github.com/armanislam-07/ARWtools/releases)
+
+| Platform | Download | Open after extracting |
+| --- | --- | --- |
+| macOS (Apple silicon) | `RX100-Studio-macOS-arm64.zip` | **RX100 Studio.app** |
+| Windows (64-bit Intel or AMD) | `RX100-Studio-Windows-x64.zip` | **RX100 Studio.exe** inside the **RX100 Studio** folder. Keep the extracted folder together. |
+
+The macOS build is ad hoc signed and has no Apple notarization. The Windows executable has no publisher signature. The operating system may show a security prompt.
+
+### Run from source
+
 On macOS, follow [Setup](#setup), then open **RX100 Studio.app** from the project folder. You can also launch the desktop workspace from Terminal.
 
 ```sh

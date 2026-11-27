@@ -603,5 +603,16 @@ class Workspace:
 
 if __name__ == "__main__":
     root = tk.Tk()
-    Workspace(root)
-    root.mainloop()
+    if sys.argv[1:] == ["--smoke-test"]:
+        root.withdraw()
+        workspace = Workspace(root)
+        try:
+            while workspace.preview_job is not None or workspace.preview_delay is not None:
+                root.tk.dooneevent(0)
+            if workspace.image is None or any(not thumbnail.image for _, thumbnail in workspace.cards):
+                raise RuntimeError(f"Could not render the bundled RAW sample. {workspace.status.get()}")
+        finally:
+            workspace.close()
+    else:
+        Workspace(root)
+        root.mainloop()

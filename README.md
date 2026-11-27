@@ -14,6 +14,8 @@ On macOS, follow [Setup](#setup), then open **RX100 Studio.app** from the projec
 
 The desktop workspace requires a Python build with Tk support. It opens with the bundled example so you can try the controls immediately. Use **Import files** to select ARWs, or **Add folder** to find them in a folder and its subfolders. Select a photo in **Project**, adjust white balance and exposure, and pick a look below the preview. **Show neutral** compares the look against the same RAW adjustments. Drag the image to pan when zoomed in.
 
+Use the **Theme** picker in the top toolbar to change the workspace colors. [See the theme guide](docs/themes.md).
+
 Export the selected photo or all imported photos using the current adjustments. Neutral exports support 16-bit TIFF, JPEG, and PNG. An individual color look exports as JPEG or PNG. **All looks + LUTs** also writes five graded PNGs, a comparison sheet, and reusable LUTs. Choose an empty destination or a new folder for repeat exports.
 
 ![RX100 Studio export dialog showing photo scope, treatment, format, and resolution options](docs/screenshots/rx100-studio-export.png)

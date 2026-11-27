@@ -1,7 +1,9 @@
 """Desktop workspace for developing Sony ARW photos."""
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache, partial
+import os
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -12,21 +14,83 @@ from develop import collect_sources, decode_raw, develop, write_output
 from grade import LUT_SIZE, STYLES, build_luts
 
 ROOT = Path(__file__).resolve().parent
-BG, PANEL, CONTROL = "#141419", "#1e1e26", "#292933"
-BORDER, TEXT, MUTED, ACCENT = "#343440", "#f0eff6", "#aaa9bc", "#b4a2ff"
+THEMES = {
+    "Studio": dict(base="#141419", panel="#1e1e26", control="#292933", border="#343440",
+                   text="#f0eff6", muted="#aaa9bc", accent="#b4a2ff", hover="#c8bbff",
+                   selection="#52436f", viewer="#101015", accent_text="#141419"),
+    "Neon Circuit": dict(base="#090a11", panel="#131520", control="#1b1f30", border="#30364c",
+                         text="#f0f2ff", muted="#a2aac3", accent="#c3ffdd", hover="#e0ffef",
+                         selection="#273555", viewer="#0a0c17", accent_text="#0c2019"),
+    "Darkroom": dict(base="#181411", panel="#251e19", control="#362a22", border="#503d2e",
+                     text="#fcf0e2", muted="#c3ab95", accent="#f2b977", hover="#ffd39e",
+                     selection="#684630", viewer="#100d0b", accent_text="#25160d"),
+}
+DEFAULT_THEME = "Studio"
+FUTURISTIC_THEME = "Neon Circuit"
 FONT = "TkDefaultFont"
 LOOKS = ("Neutral", "Warm Golden", "Cool Editorial", "Teal & Amber", "Faded Film", "Black & White")
 BALANCE = {"As shot": "camera", "Auto": "auto", "Daylight": "daylight"}
 
 
-def label(parent, text="", *, color=TEXT, bg=PANEL, size=11, bold=False, **kwargs):
-    return tk.Label(parent, text=text, bg=bg, fg=color,
-                    font=(FONT, size, "bold" if bold else "normal"), **kwargs)
+def theme_file():
+    if sys.platform == "darwin":
+        directory = Path.home() / "Library" / "Application Support"
+    elif sys.platform == "win32":
+        directory = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        directory = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return directory / "RX100 Studio" / "theme.txt"
+
+
+def read_theme(path):
+    try:
+        name = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return DEFAULT_THEME
+    return name if name in THEMES else DEFAULT_THEME
+
+
+def themed(widget, **roles):
+    widget.theme_roles = roles
+    return widget
+
+
+def apply_colors(widget, palette):
+    if roles := getattr(widget, "theme_roles", None):
+        widget.configure(**{option: palette[role] for option, role in roles.items()})
+    for child in widget.winfo_children():
+        apply_colors(child, palette)
+
+
+def frame(parent, *, surface="panel", **kwargs):
+    return themed(tk.Frame(parent, **kwargs), bg=surface)
+
+
+def label(parent, text="", *, color="text", bg="panel", size=11, bold=False, **kwargs):
+    widget = tk.Label(parent, text=text, font=(FONT, size, "bold" if bold else "normal"), **kwargs)
+    return themed(widget, bg=bg, fg=color)
 
 
 def button(parent, text, action, *, primary=False):
     return ttk.Button(parent, text=text, command=action, cursor="hand2",
                       style="Accent.TButton" if primary else "Studio.TButton")
+
+
+@lru_cache(maxsize=1)
+def preview_glow():
+    image = Image.new("RGB", (96, 64))
+    pixels = []
+    for row in range(image.height):
+        y = row / (image.height - 1)
+        for column in range(image.width):
+            x = column / (image.width - 1)
+            violet = max(0, 1 - 3 * ((x - .25) ** 2 + (y - .85) ** 2)) ** 2
+            blue = max(0, 1 - 3 * ((x - .82) ** 2 + (y - .18) ** 2)) ** 2
+            pixels.append((round(10 + 21 * violet + 4 * blue),
+                           round(12 + 9 * violet + 17 * blue),
+                           round(23 + 39 * violet + 35 * blue)))
+    image.putdata(pixels)
+    return image
 
 
 @lru_cache(maxsize=1)
@@ -68,18 +132,18 @@ def export_photos(sources, destination, options, look):
     return failures
 
 
-
 class Workspace:
     def __init__(self, window):
         self.window = window
         window.title("RX100 Studio")
         window.geometry("1240x800")
         window.minsize(1000, 680)
-        window.configure(bg=BG)
+        themed(window, bg="base")
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.sources = []
         self.source = None
         self.image = self.graded = self.viewer_photo = None
+        self.preview_background = self.preview_background_size = None
         self.look = 0
         self.before = False
         self.preview_job = self.preview_delay = self.rendered_key = None
@@ -89,8 +153,12 @@ class Workspace:
         self.zoom = tk.StringVar(value="Fit")
         self.file_label = tk.StringVar(value="No photo selected")
         self.status = tk.StringVar(value="Ready")
-        self.configure_theme()
+        self.theme_path = theme_file()
+        self.theme = tk.StringVar(window, value=read_theme(self.theme_path))
+        self.style = ttk.Style(window)
+        self.style.theme_use("clam")
         self.build()
+        self.apply_theme()
         window.protocol("WM_DELETE_WINDOW", self.close)
         if window.tk.call("tk", "windowingsystem") == "aqua":
             window.bind("<Command-o>", lambda _: self.import_files())
@@ -100,73 +168,124 @@ class Workspace:
         if sample.is_file():
             self.add_sources([sample])
 
-    def configure_theme(self):
-        style = ttk.Style(self.window)
-        style.theme_use("clam")
+    @property
+    def palette(self):
+        return THEMES[self.theme.get()]
+
+    def change_theme(self, _event):
+        self.apply_theme()
+        try:
+            write_output(self.theme_path,
+                         lambda path: path.write_text(self.theme.get() + "\n", encoding="utf-8"),
+                         overwrite=True)
+        except OSError as error:
+            messagebox.showwarning("Theme preference", f"The theme could not be saved.\n{error}",
+                                   parent=self.window)
+
+    def apply_theme(self):
+        colors = self.palette
+        style = self.style
         for name, background, foreground in (
-            ("Studio.TButton", CONTROL, TEXT),
-            ("Accent.TButton", ACCENT, BG),
+            ("Studio.TButton", colors["control"], colors["text"]),
+            ("Accent.TButton", colors["accent"], colors["accent_text"]),
         ):
             style.configure(name, background=background, foreground=foreground,
                             bordercolor=background, lightcolor=background,
                             darkcolor=background, padding=(11, 6))
-            style.map(name, background=[("active", "#c8bbff"), ("disabled", CONTROL)],
-                      foreground=[("active", BG), ("disabled", MUTED)])
-        style.configure("Studio.TCombobox", fieldbackground=CONTROL, background=CONTROL,
-                        foreground=TEXT, arrowcolor=TEXT, bordercolor=BORDER)
-        style.map("Studio.TCombobox", fieldbackground=[("readonly", CONTROL)],
-                  foreground=[("readonly", TEXT)], selectbackground=[("readonly", CONTROL)],
-                  selectforeground=[("readonly", TEXT)])
-        self.window.option_add("*TCombobox*Listbox.background", CONTROL)
-        self.window.option_add("*TCombobox*Listbox.foreground", TEXT)
-        self.window.option_add("*TCombobox*Listbox.selectBackground", "#52436f")
+            style.map(name, background=[("disabled", colors["control"]), ("active", colors["hover"])],
+                      foreground=[("disabled", colors["muted"]), ("active", colors["accent_text"])])
+        style.configure("Studio.TCombobox", fieldbackground=colors["control"],
+                        background=colors["control"], foreground=colors["text"],
+                        arrowcolor=colors["accent"], bordercolor=colors["border"],
+                        lightcolor=colors["border"], darkcolor=colors["border"])
+        style.map("Studio.TCombobox", fieldbackground=[("readonly", colors["control"])],
+                  foreground=[("readonly", colors["text"])],
+                  selectbackground=[("readonly", colors["selection"])],
+                  selectforeground=[("readonly", colors["text"])])
+        for orientation in ("Vertical", "Horizontal"):
+            style.configure(f"Studio.{orientation}.TScrollbar", background=colors["control"],
+                            troughcolor=colors["base"], arrowcolor=colors["muted"],
+                            bordercolor=colors["border"], lightcolor=colors["border"],
+                            darkcolor=colors["border"])
+        apply_colors(self.window, colors)
+        self.layout_theme()
+        self.highlight_look()
+        self.canvas.itemconfigure("preview-message", fill=colors["muted"])
+        self.draw_preview_frame()
+
+    def layout_theme(self):
+        futuristic = self.theme.get() == FUTURISTIC_THEME
+        gutter = 8 if futuristic else 0
+        self.toolbar.pack_configure(padx=gutter, pady=(gutter, gutter or 1))
+        self.footer.pack_configure(padx=gutter, pady=(gutter or 1, gutter))
+        self.body.pack_configure(padx=gutter)
+        for panel in self.panels:
+            panel.configure(highlightthickness=int(futuristic),
+                            highlightbackground=self.palette["border"],
+                            highlightcolor=self.palette["border"])
+        library, _, inspector = self.panels
+        library.grid_configure(padx=(0, gutter or 1))
+        inspector.grid_configure(padx=(gutter or 1, 0))
+        library.configure(width=184 if futuristic else 205)
+        inspector.configure(width=224 if futuristic else 244)
+        self.exposure.configure(font=("TkFixedFont" if futuristic else FONT, 11))
+        self.filename.configure(font=("TkFixedFont" if futuristic else FONT, 11))
 
     def combo(self, parent, variable, values, width=15):
         return ttk.Combobox(parent, textvariable=variable, values=values, width=width,
                             state="readonly", style="Studio.TCombobox")
 
     def build(self):
-        top = tk.Frame(self.window, bg=PANEL, padx=16, pady=10)
+        top = frame(self.window, padx=16, pady=10)
+        self.toolbar = top
         top.pack(fill="x", pady=(0, 1))
-        label(top, "RX", bg=ACCENT, color=BG, size=14, bold=True, padx=8, pady=4).pack(side="left")
+        label(top, "RX", bg="accent", color="accent_text", size=14, bold=True, padx=8, pady=4).pack(side="left")
         label(top, "RX100 Studio", size=16, bold=True).pack(side="left", padx=(10, 22))
-        label(top, "Develop", color=ACCENT, bold=True).pack(side="left")
+        label(top, "Develop", color="accent", bold=True).pack(side="left")
         self.export_button = button(top, "Export…", self.export_dialog, primary=True)
         self.export_button.pack(side="right")
         button(top, "Import files…", self.import_files).pack(side="right", padx=8)
+        picker = self.combo(top, self.theme, tuple(THEMES), 13)
+        picker.pack(side="right", padx=(5, 6))
+        picker.bind("<<ComboboxSelected>>", self.change_theme)
+        label(top, "Theme", color="muted").pack(side="right")
 
-        footer = tk.Frame(self.window, bg=PANEL, padx=14, pady=5)
+        footer = frame(self.window, padx=14, pady=5)
+        self.footer = footer
         footer.pack(side="bottom", fill="x", pady=(1, 0))
-        label(footer, textvariable=self.status, color=MUTED, size=10).pack(side="left")
-        label(footer, "Sony ARW  /  sRGB", color=MUTED, size=10).pack(side="right")
+        label(footer, textvariable=self.status, color="muted", size=10).pack(side="left")
+        label(footer, "Sony ARW  /  sRGB", color="muted", size=10).pack(side="right")
 
-        body = tk.Frame(self.window, bg=BG)
+        body = frame(self.window, surface="base")
+        self.body = body
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
-        library = tk.Frame(body, bg=PANEL, width=205)
+        library = frame(body, width=205)
         library.grid(row=0, column=0, sticky="nsew", padx=(0, 1))
         library.pack_propagate(False)
         self.heading(library, "Project")
-        controls = tk.Frame(library, bg=PANEL)
+        controls = frame(library)
         controls.pack(fill="x", padx=10, pady=(0, 10))
         button(controls, "Add folder…", self.import_folder).pack(fill="x")
-        self.count = label(library, "0 photos", color=MUTED, anchor="w")
+        self.count = label(library, "0 photos", color="muted", anchor="w")
         self.count.pack(fill="x", padx=12, pady=(0, 7))
-        listing = tk.Frame(library, bg=PANEL)
+        listing = frame(library)
         listing.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        self.library = tk.Listbox(listing, bg=PANEL, fg=TEXT, selectbackground="#52436f",
-                                  selectforeground=TEXT, bd=0, highlightthickness=0,
-                                  activestyle="none", exportselection=False, font=(FONT, 12))
+        self.library = themed(
+            tk.Listbox(listing, bd=0, highlightthickness=0, activestyle="none",
+                       exportselection=False, font=(FONT, 12)),
+            bg="panel", fg="text", selectbackground="selection", selectforeground="text",
+        )
         self.library.pack(side="left", fill="both", expand=True)
-        scroll = ttk.Scrollbar(listing, command=self.library.yview)
+        scroll = ttk.Scrollbar(listing, command=self.library.yview, style="Studio.Vertical.TScrollbar")
         scroll.pack(side="right", fill="y")
         self.library.configure(yscrollcommand=scroll.set)
         self.library.bind("<<ListboxSelect>>", self.select_photo)
 
-        center = tk.Frame(body, bg=PANEL)
+        center = frame(body)
         center.grid(row=0, column=1, sticky="nsew")
-        viewer = tk.Frame(center, bg=PANEL, padx=12, pady=8)
+        viewer = frame(center, padx=12, pady=8)
         viewer.pack(fill="x")
         label(viewer, "Preview", bold=True).pack(side="left")
         self.before_button = button(viewer, "Show neutral", self.toggle_before)
@@ -174,34 +293,37 @@ class Workspace:
         zoom = self.combo(viewer, self.zoom, ("Fit", "50%", "100%", "200%"), 6)
         zoom.pack(side="right")
         zoom.bind("<<ComboboxSelected>>", lambda _: self.draw())
-        self.canvas = tk.Canvas(center, bg="#101015", highlightthickness=0)
+        self.canvas = themed(tk.Canvas(center, highlightthickness=0), bg="viewer")
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _: self.draw())
         self.canvas.bind("<ButtonPress-1>", lambda event: self.canvas.scan_mark(event.x, event.y))
         self.canvas.bind("<B1-Motion>", lambda event: self.canvas.scan_dragto(event.x, event.y, gain=1))
-        label(center, textvariable=self.file_label, color=MUTED, anchor="w", padx=12,
-              pady=7).pack(fill="x")
+        self.filename = label(center, textvariable=self.file_label, color="muted", anchor="w",
+                              padx=12, pady=7)
+        self.filename.pack(fill="x")
         self.build_looks(center)
 
-        inspector = tk.Frame(body, bg=PANEL, width=244)
+        inspector = frame(body, width=244)
+        self.panels = library, center, inspector
         inspector.grid(row=0, column=2, sticky="nsew", padx=(1, 0))
         inspector.pack_propagate(False)
         self.heading(inspector, "Adjustments")
-        fields = tk.Frame(inspector, bg=PANEL, padx=14)
+        fields = frame(inspector, padx=14)
         fields.pack(fill="x")
         label(fields, "White balance", anchor="w").pack(fill="x", pady=(4, 7))
         wb = self.combo(fields, self.wb, tuple(BALANCE))
         wb.pack(fill="x")
         wb.bind("<<ComboboxSelected>>", lambda _: self.schedule_preview())
-        row = tk.Frame(fields, bg=PANEL)
+        row = frame(fields)
         row.pack(fill="x", pady=(20, 2))
         label(row, "Exposure").pack(side="left")
-        self.exposure = label(row, "+0.00 EV", color=ACCENT)
+        self.exposure = label(row, "+0.00 EV", color="accent")
         self.exposure.pack(side="right")
-        tk.Scale(fields, from_=-2, to=3, resolution=.05, orient="horizontal", variable=self.ev,
-                 command=self.exposure_changed, showvalue=False, bg=PANEL, fg=TEXT,
-                 troughcolor=CONTROL, activebackground=ACCENT, highlightthickness=0,
-                 bd=0).pack(fill="x")
+        exposure = tk.Scale(fields, from_=-2, to=3, resolution=.05, orient="horizontal",
+                            variable=self.ev, command=self.exposure_changed, showvalue=False,
+                            highlightthickness=0, bd=0)
+        themed(exposure, bg="panel", fg="text", troughcolor="control",
+               activebackground="accent").pack(fill="x")
         button(fields, "Reset adjustments", self.reset).pack(fill="x", pady=(18, 0))
 
     def heading(self, parent, title):
@@ -209,22 +331,23 @@ class Workspace:
 
     def build_looks(self, center):
         self.heading(center, "Looks")
-        strip = tk.Canvas(center, bg=PANEL, height=100, highlightthickness=0)
+        strip = themed(tk.Canvas(center, height=100, highlightthickness=0), bg="panel")
         strip.pack(fill="x")
-        scroll = ttk.Scrollbar(center, orient="horizontal", command=strip.xview)
+        scroll = ttk.Scrollbar(center, orient="horizontal", command=strip.xview,
+                               style="Studio.Horizontal.TScrollbar")
         scroll.pack(fill="x")
         strip.configure(xscrollcommand=scroll.set)
-        cards = tk.Frame(strip, bg=PANEL, padx=10, pady=1)
+        cards = frame(strip, padx=10, pady=1)
         strip.create_window((0, 0), anchor="nw", window=cards)
         cards.bind("<Configure>", lambda _: strip.configure(scrollregion=strip.bbox("all")))
         self.cards = []
         for index, name in enumerate(LOOKS):
-            card = tk.Frame(cards, bg=CONTROL, highlightthickness=1, width=120, height=92)
+            card = frame(cards, surface="control", highlightthickness=1, width=120, height=92)
             card.pack(side="left", padx=(0, 8))
             card.pack_propagate(False)
-            thumbnail = label(card, bg=CONTROL)
+            thumbnail = label(card, bg="control")
             thumbnail.pack(pady=(2, 0))
-            title = label(card, name, bg=CONTROL, size=10)
+            title = label(card, name, bg="control", size=10)
             title.pack(side="bottom", pady=4)
             for widget in (card, thumbnail, title):
                 widget.configure(cursor="hand2")
@@ -320,8 +443,10 @@ class Workspace:
             self.rendered_key = key
         except Exception as error:
             self.canvas.delete("all")
+            self.draw_preview_frame()
             self.canvas.create_text(self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2,
-                                    text="Preview unavailable", fill=MUTED)
+                                    text="Preview unavailable", fill=self.palette["muted"],
+                                    tags=("preview-message",))
             self.status.set(f"Preview failed: {error}")
             return
         for (_, thumbnail), picture in zip(self.cards, thumbs):
@@ -333,10 +458,14 @@ class Workspace:
 
     def choose_look(self, index):
         self.look = index
-        for position, (card, _) in enumerate(self.cards):
-            color = ACCENT if position == index else BORDER
-            card.configure(highlightbackground=color, highlightcolor=color)
+        self.highlight_look()
         self.update_grade()
+
+    def highlight_look(self):
+        colors = self.palette
+        for position, (card, _) in enumerate(self.cards):
+            color = colors["accent"] if position == self.look else colors["border"]
+            card.configure(highlightbackground=color, highlightcolor=color)
 
     def update_grade(self):
         if self.image is not None:
@@ -356,8 +485,10 @@ class Workspace:
         self.canvas.yview_moveto(0)
         image = self.image if self.before else self.graded
         if image is None:
+            self.draw_preview_frame()
             prompt = "Developing preview…" if self.source else "Import a Sony ARW to get started"
-            self.canvas.create_text(width // 2, height // 2, text=prompt, fill=MUTED, font=(FONT, 13))
+            self.canvas.create_text(width // 2, height // 2, text=prompt, fill=self.palette["muted"],
+                                    font=(FONT, 13), tags=("preview-message",))
             return
         if self.zoom.get() == "Fit":
             picture = ImageOps.contain(image, (max(1, width - 32), max(1, height - 32)),
@@ -369,9 +500,28 @@ class Workspace:
         area_width, area_height = max(width, picture.width), max(height, picture.height)
         self.canvas.configure(scrollregion=(0, 0, area_width, area_height))
         self.viewer_photo = ImageTk.PhotoImage(picture)
-        self.canvas.create_image(area_width // 2, area_height // 2, image=self.viewer_photo)
+        self.canvas.create_image(area_width // 2, area_height // 2, image=self.viewer_photo,
+                                 tags=("photo",))
         self.canvas.xview_moveto((area_width - width) / (2 * area_width))
         self.canvas.yview_moveto((area_height - height) / (2 * area_height))
+        self.draw_preview_frame()
+
+    def draw_preview_frame(self):
+        self.canvas.delete("preview-frame")
+        if self.theme.get() != FUTURISTIC_THEME or self.zoom.get() != "Fit":
+            self.preview_background = None
+            return
+        size = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if self.preview_background_size != size or self.preview_background is None:
+            glow = preview_glow().resize(size, Image.Resampling.BILINEAR)
+            self.preview_background = ImageTk.PhotoImage(glow, master=self.canvas)
+            self.preview_background_size = size
+        backdrop = self.canvas.create_image(0, 0, image=self.preview_background, anchor="nw",
+                                            tags=("preview-frame",))
+        self.canvas.tag_lower(backdrop)
+        if bounds := self.canvas.bbox("photo"):
+            self.canvas.create_rectangle(*bounds, outline=self.palette["border"],
+                                         tags=("preview-frame",))
 
     def export_dialog(self):
         if self.source is None:
@@ -382,7 +532,8 @@ class Workspace:
         dialog = tk.Toplevel(self.window)
         dialog.title("Export photos")
         dialog.transient(self.window)
-        dialog.configure(bg=PANEL, padx=18, pady=14)
+        dialog.configure(padx=18, pady=14)
+        themed(dialog, bg="panel")
         dialog.resizable(False, False)
         dialog.grab_set()
         scope = tk.StringVar(dialog, "Current photo")
@@ -396,9 +547,9 @@ class Workspace:
         ):
             label(dialog, title, anchor="w").pack(fill="x", pady=(8, 4))
             self.combo(dialog, variable, values, 24).pack(fill="x")
-        tk.Checkbutton(dialog, text="Half resolution", variable=half, bg=PANEL, fg=TEXT,
-                       activebackground=PANEL, activeforeground=TEXT, selectcolor=CONTROL,
-                       highlightthickness=0).pack(anchor="w", pady=10)
+        check = tk.Checkbutton(dialog, text="Half resolution", variable=half, highlightthickness=0)
+        themed(check, bg="panel", fg="text", activebackground="panel",
+               activeforeground="text", selectcolor="control").pack(anchor="w", pady=10)
 
         def submit():
             look = self.look if mode.get() == "Current look" else 0
@@ -424,6 +575,7 @@ class Workspace:
             self.window.after(75, self.poll_export, len(sources), path)
 
         button(dialog, "Choose folder and export…", submit, primary=True).pack(fill="x", pady=(4, 0))
+        apply_colors(dialog, self.palette)
 
     def poll_export(self, count, path):
         if not self.export_job.done():

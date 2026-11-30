@@ -17,6 +17,12 @@ The desktop release bundles Python and the RAW processing libraries. Download th
 
 The macOS build is ad hoc signed and has no Apple notarization. The Windows executable has no publisher signature. The operating system may show a security prompt.
 
+### Build and release automation
+
+GitHub Actions runs CI for pull requests and pushes to `main`. It develops the sample RAW on Linux and builds and smoke-tests the standalone macOS and Windows apps. The ZIPs are available as artifacts on each successful workflow run for 14 days.
+
+Pushing a version tag such as `v0.2.0` runs the same checks and publishes both ZIPs to GitHub Releases after they pass. You can also run **Desktop release** manually against an existing version tag to publish it. A manual run against a branch produces workflow artifacts only.
+
 ### Run from source
 
 On macOS, follow [Setup](#setup), then open **RX100 Studio.app** from the project folder. You can also launch the desktop workspace from Terminal.

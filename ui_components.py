@@ -58,6 +58,24 @@ def checkbutton(parent, text, variable):
     return ttk.Checkbutton(parent, text=text, variable=variable, style="Studio.TCheckbutton")
 
 
+def modal(parent, title, return_focus):
+    dialog = themed(tk.Toplevel(parent), bg="panel")
+    dialog.title(title)
+    dialog.transient(parent)
+    dialog.configure(padx=tokens.DIALOG_PADDING, pady=tokens.DIALOG_PADDING)
+    dialog.resizable(False, False)
+
+    def dismiss(_event=None):
+        dialog.destroy()
+        parent.after_idle(return_focus.focus_set)
+        return "break"
+
+    dialog.protocol("WM_DELETE_WINDOW", dismiss)
+    dialog.bind("<Escape>", dismiss)
+    dialog.grab_set()
+    return dialog, dismiss
+
+
 def configure_styles(style, colors):
     for name, surface, foreground, border, padding in (
         ("Studio.TButton", "control", "text", "border", tokens.CONTROL_PADDING),
@@ -72,7 +90,8 @@ def configure_styles(style, colors):
                         focusthickness=tokens.FOCUS_BORDER, padding=padding)
         style.map(name, background=[("disabled", colors["panel"]), ("pressed", colors["pressed"]),
                                     ("active", colors["hover" if surface == "accent" else "control"])],
-                  foreground=[("disabled", colors["disabled"]), ("pressed", colors["text"])],
+                  foreground=[("disabled", colors["disabled"]), ("pressed", colors["text"]),
+                              ("active", colors[foreground])],
                   bordercolor=[("focus", colors["focus"]), ("active", colors["accent"])])
     style.configure("Studio.TCombobox", font=tokens.TYPE["body"].tk,
                     fieldbackground=colors["control"], background=colors["control"],

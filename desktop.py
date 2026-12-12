@@ -15,11 +15,12 @@ from grade import LUT_SIZE, STYLES, build_luts
 
 import design_tokens as tokens
 from ui_components import (apply_colors, button, checkbutton, configure_styles, divider,
-                           frame, heading, label, scrollbar, select, themed)
+                           frame, heading, label, modal, scrollbar, select, themed)
 
 ROOT = Path(__file__).resolve().parent
 LOOKS = ("Neutral", "Warm Golden", "Cool Editorial", "Teal & Amber", "Faded Film", "Black & White")
 BALANCE = {"As shot": "camera", "Auto": "auto", "Daylight": "daylight"}
+EXPORT_FORMATS = {"TIFF · 16-bit": "tiff", "JPEG": "jpg", "PNG": "png"}
 
 
 def theme_file():
@@ -93,6 +94,7 @@ class Workspace:
         self.look = 0
         self.before = False
         self.preview_job = self.preview_delay = self.rendered_key = None
+        self.preview_error = None
         self.export_job = None
         self.ev = tk.DoubleVar(value=0)
         self.wb = tk.StringVar(value="As shot")
@@ -106,10 +108,9 @@ class Workspace:
         self.build()
         self.apply_theme()
         window.protocol("WM_DELETE_WINDOW", self.close)
-        if window.tk.call("tk", "windowingsystem") == "aqua":
-            window.bind("<Command-o>", lambda _: self.import_files())
-        else:
-            window.bind("<Control-o>", lambda _: self.import_files())
+        modifier = "Command" if window.tk.call("tk", "windowingsystem") == "aqua" else "Control"
+        window.bind(f"<{modifier}-o>", lambda _: self.run_shortcut(self.import_files))
+        window.bind(f"<{modifier}-e>", lambda _: self.run_shortcut(self.export_dialog))
         sample = ROOT / "ex" / "_DSC7700.ARW"
         if sample.is_file():
             self.add_sources([sample])
@@ -133,6 +134,7 @@ class Workspace:
         apply_colors(self.window, self.palette)
         self.color_status()
         self.canvas.itemconfigure("preview-message", fill=self.palette[self.preview_role])
+        self.canvas.itemconfigure("preview-detail", fill=self.palette["secondary"])
 
     def build(self):
         self.build_toolbar()
@@ -154,6 +156,7 @@ class Workspace:
         label(top, "RX100 Studio", kind="page").pack(side="left")
         button(top, "Import files…", self.import_files).pack(side="left", padx=tokens.SPACE[4])
         self.export_button = button(top, "Export…", self.export_dialog, primary=True)
+        self.export_button.state(["disabled"])
         self.export_button.pack(side="right")
         picker = select(top, self.theme, tuple(tokens.THEMES), tokens.THEME_CHARS)
         picker.pack(side="right", padx=tokens.SPACE[3])
@@ -172,6 +175,16 @@ class Workspace:
 
     def color_status(self):
         self.status_label.configure(fg=self.palette[self.status_role])
+
+    def set_status(self, message, role="muted"):
+        self.status_role = role
+        self.status.set(message)
+        self.color_status()
+
+    def run_shortcut(self, action):
+        if self.window.grab_current() is None:
+            action()
+        return "break"
 
     def build_project(self, body):
         project = frame(body, width=tokens.RAIL_WIDTH[1])
@@ -194,21 +207,22 @@ class Workspace:
         )
         self.library.grid(row=0, column=0, sticky="nsew")
         vertical = scrollbar(listing, self.library.yview)
-        vertical.grid(row=0, column=1, sticky="ns")
         horizontal = scrollbar(listing, self.library.xview, "horizontal")
-        self.library.configure(yscrollcommand=vertical.set,
-                               xscrollcommand=lambda first, last: self.show_scrollbar(
-                                   horizontal, first, last, row=1))
+        self.library.configure(
+            yscrollcommand=lambda first, last: self.show_scrollbar(
+                vertical, first, last, row=0, column=1, sticky="ns"),
+            xscrollcommand=lambda first, last: self.show_scrollbar(horizontal, first, last),
+        )
         self.library.bind("<<ListboxSelect>>", self.select_photo)
         return project
 
     @staticmethod
-    def show_scrollbar(bar, first, last, *, row):
+    def show_scrollbar(bar, first, last, *, row=1, column=0, sticky="ew"):
         bar.set(first, last)
         if float(first) == 0 and float(last) == 1:
             bar.grid_remove()
         else:
-            bar.grid(row=row, column=0, sticky="ew")
+            bar.grid(row=row, column=column, sticky=sticky)
 
     def build_viewer(self, body):
         center = frame(body)
@@ -217,12 +231,14 @@ class Workspace:
         viewer.pack(fill="x")
         label(viewer, "Preview", kind="section").pack(side="left")
         self.before_button = button(viewer, "Show neutral", self.toggle_before)
+        self.before_button.state(["disabled"])
         self.before_button.pack(side="right", padx=(tokens.SPACE[2], 0))
         zoom = select(viewer, self.zoom, ("Fit", "50%", "100%", "200%"), tokens.ZOOM_CHARS)
         zoom.pack(side="right")
-        zoom.bind("<<ComboboxSelected>>", lambda _: self.draw())
+        zoom.bind("<<ComboboxSelected>>", lambda _: self.draw(recenter=True))
         self.preview_role = "muted"
-        self.canvas = themed(tk.Canvas(center, highlightthickness=tokens.FOCUS_BORDER, takefocus=True),
+        self.canvas = themed(tk.Canvas(center, width=1, height=1,
+                                      highlightthickness=tokens.FOCUS_BORDER, takefocus=True),
                              bg="viewer", highlightbackground="viewer", highlightcolor="focus")
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _: self.draw())
@@ -285,18 +301,19 @@ class Workspace:
         shelf = frame(center)
         shelf.pack(fill="x", padx=tokens.SPACE[3], pady=(0, tokens.SPACE[2]))
         shelf.columnconfigure(0, weight=1)
-        self.strip = themed(tk.Canvas(shelf, height=tokens.LOOK_HEIGHT, highlightthickness=0), bg="panel")
+        self.strip = themed(tk.Canvas(shelf, width=1, height=tokens.LOOK_HEIGHT,
+                                     highlightthickness=0), bg="panel")
         self.strip.grid(row=0, column=0, sticky="ew")
         scroll = scrollbar(shelf, self.strip.xview, "horizontal")
-        self.strip.configure(xscrollcommand=lambda first, last: self.show_scrollbar(scroll, first, last, row=1))
+        self.strip.configure(xscrollcommand=lambda first, last: self.show_scrollbar(scroll, first, last))
         cards = frame(self.strip)
         self.strip.create_window((0, 0), anchor="nw", window=cards)
-        cards.bind("<Configure>", lambda _: self.strip.configure(scrollregion=self.strip.bbox("all")))
+        cards.bind("<Configure>", self.size_looks)
         self.cards = []
         self.placeholder = tk.PhotoImage(master=self.window, width=tokens.LOOK_THUMB[0],
                                          height=tokens.LOOK_THUMB[1])
         for index, name in enumerate(LOOKS):
-            card = button(cards, name, lambda selected=index: self.choose_look(selected),
+            card = button(cards, name, lambda selected=index: self.focus_look(selected),
                           image=self.placeholder, compound="top")
             card.image = None
             card.pack(side="left", padx=(0, tokens.SPACE[2]))
@@ -306,6 +323,10 @@ class Workspace:
                 card.bind(f"<{key}>", lambda _, selected=target: self.focus_look(selected))
             self.cards.append(card)
         self.highlight_look()
+
+    def size_looks(self, event):
+        self.strip.configure(height=max(tokens.LOOK_HEIGHT, event.height),
+                             scrollregion=self.strip.bbox("all"))
 
     def focus_look(self, index):
         self.choose_look(index)
@@ -362,10 +383,14 @@ class Workspace:
         self.source = source
         self.file_label.set(self.source.name)
         self.image = self.graded = None
+        self.preview_error = None
+        if self.export_job is None:
+            self.export_button.state(["!disabled"])
+        self.before_button.state(["disabled"])
         for card in self.cards:
             card.configure(image=self.placeholder)
             card.image = None
-        self.draw()
+        self.draw(recenter=True)
         self.schedule_preview()
 
     def exposure_changed(self, _=None):
@@ -391,10 +416,17 @@ class Workspace:
     def start_preview(self):
         self.preview_delay = None
         key = self.preview_key()
-        if self.preview_job is not None or (key == self.rendered_key and self.image is not None):
+        if self.preview_job is not None:
             return
+        if key == self.rendered_key and self.image is not None:
+            if self.export_job is None:
+                self.set_status("Ready")
+            return
+        self.preview_error = None
+        if self.image is None:
+            self.draw()
         if self.export_job is None:
-            self.status.set(f"Developing {self.source.name}…")
+            self.set_status(f"Developing {self.source.name}…", "secondary")
         self.preview_job = self.executor.submit(make_preview, *key)
         self.window.after(tokens.MOTION_MS["preview_poll"], self.poll_preview, key)
 
@@ -404,27 +436,32 @@ class Workspace:
             return
         job, self.preview_job = self.preview_job, None
         if key != self.preview_key():
-            self.start_preview()
+            if self.preview_delay is None:
+                self.start_preview()
             return
         try:
             self.image, thumbs = job.result()
             self.rendered_key = key
         except Exception as error:
-            self.canvas.delete("all")
-            self.canvas.create_text(self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2,
-                                    text="Preview unavailable", fill=self.palette["muted"],
-                                    tags=("preview-message",))
-            self.status.set(f"Preview failed: {error}")
+            detail = error.args[0] if error.args else None
+            self.preview_error = (detail.decode("utf-8", errors="replace")
+                                  if isinstance(detail, bytes) else str(error) or type(error).__name__)
+            self.before_button.state(["disabled"])
+            self.draw()
+            if self.export_job is None:
+                self.set_status("Preview failed", "danger")
             return
         for card, picture in zip(self.cards, thumbs):
             card.image = ImageTk.PhotoImage(picture, master=self.window)
             card.configure(image=card.image)
         self.update_grade()
         if self.export_job is None:
-            self.status.set("Ready")
+            self.set_status("Ready")
 
     def choose_look(self, index):
         self.look = index
+        self.before = False
+        self.before_button.configure(text="Show neutral")
         self.highlight_look()
         self.update_grade()
 
@@ -437,6 +474,8 @@ class Workspace:
     def update_grade(self):
         if self.image is not None:
             self.graded = self.image.filter(filters()[self.look]) if self.look else self.image
+        comparable = self.image is not None and self.look and not self.preview_error
+        self.before_button.state(["!disabled"] if comparable else ["disabled"])
         self.draw()
 
     def toggle_before(self):
@@ -444,20 +483,21 @@ class Workspace:
         self.before_button.configure(text="Show edit" if self.before else "Show neutral")
         self.draw()
 
-    def draw(self):
-        self.canvas.delete("all")
+    def draw(self, *, recenter=False):
         width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        previous = self.canvas.bbox("photo")
+        center = self.canvas.canvasx(width / 2), self.canvas.canvasy(height / 2)
+        self.canvas.delete("all")
         self.canvas.configure(scrollregion=(0, 0, width, height))
         self.canvas.xview_moveto(0)
         self.canvas.yview_moveto(0)
         image = self.image if self.before else self.graded
-        if image is None:
-            prompt = "Developing preview…" if self.source else "Import a Sony ARW to get started"
-            self.canvas.create_text(width // 2, height // 2, text=prompt, fill=self.palette["muted"],
-                                    font=tokens.TYPE["body_large"].tk, tags=("preview-message",))
+        if self.preview_error or image is None:
+            self.draw_preview_message(width, height)
             return
         if self.zoom.get() == "Fit":
-            picture = ImageOps.contain(image, (max(1, width - 2 * tokens.VIEWER_INSET), max(1, height - 2 * tokens.VIEWER_INSET)),
+            inset = 2 * (tokens.VIEWER_INSET + tokens.FOCUS_BORDER)
+            picture = ImageOps.contain(image, (max(1, width - inset), max(1, height - inset)),
                                        Image.Resampling.LANCZOS)
         else:
             scale = int(self.zoom.get().rstrip("%")) / 100
@@ -468,80 +508,118 @@ class Workspace:
         self.viewer_photo = ImageTk.PhotoImage(picture)
         self.canvas.create_image(area_width // 2, area_height // 2, image=self.viewer_photo,
                                  tags=("photo",))
-        self.canvas.xview_moveto((area_width - width) / (2 * area_width))
-        self.canvas.yview_moveto((area_height - height) / (2 * area_height))
+        x, y = area_width / 2, area_height / 2
+        if previous and not recenter and self.zoom.get() != "Fit":
+            left, top, right, bottom = self.canvas.bbox("photo")
+            x = left + (center[0] - previous[0]) * (right - left) / (previous[2] - previous[0])
+            y = top + (center[1] - previous[1]) * (bottom - top) / (previous[3] - previous[1])
+        self.canvas.xview_moveto((x - width / 2) / area_width)
+        self.canvas.yview_moveto((y - height / 2) / area_height)
+
+    def draw_preview_message(self, width, height):
+        if self.preview_error:
+            title, detail = "Preview unavailable", self.preview_error
+            self.preview_role = "danger"
+        elif self.source:
+            title, detail = "Developing preview…", self.source.name
+            self.preview_role = "secondary"
+        else:
+            title, detail = "No photo selected", "Import a Sony ARW file or add a folder to get started."
+            self.preview_role = "secondary"
+        self.canvas.create_text(width // 2, height // 2 - tokens.SPACE[3], text=title,
+                                fill=self.palette[self.preview_role], font=tokens.TYPE["section"].tk,
+                                tags=("preview-message",))
+        self.canvas.create_text(width // 2, height // 2 + tokens.SPACE[2], text=detail,
+                                width=max(1, width - 2 * tokens.VIEWER_INSET), justify="center",
+                                anchor="n", fill=self.palette["secondary"],
+                                font=tokens.TYPE["body"].tk, tags=("preview-detail",))
 
     def export_dialog(self):
-        if self.source is None:
-            messagebox.showinfo("Export", "Import a Sony ARW first.", parent=self.window)
+        if self.source is None or self.export_job is not None or self.window.grab_current() is not None:
             return
-        if self.export_job is not None:
-            return
-        dialog = tk.Toplevel(self.window)
-        dialog.title("Export photos")
-        dialog.transient(self.window)
-        dialog.configure(padx=tokens.DIALOG_PADDING, pady=tokens.DIALOG_PADDING)
-        themed(dialog, bg="panel")
-        dialog.resizable(False, False)
-        dialog.grab_set()
+        dialog, dismiss = modal(self.window, "Export photos", self.export_button)
+        label(dialog, "Export photos", kind="page", anchor="w").pack(fill="x")
+        label(dialog, "Applies the current white balance and exposure to each exported photo.",
+              color="secondary", anchor="w", wraplength=tokens.DIALOG_TEXT_WIDTH,
+              justify="left").pack(fill="x", pady=(tokens.SPACE[1], tokens.SPACE[3]))
         scope = tk.StringVar(dialog, "Current photo")
         mode = tk.StringVar(dialog, "Current look")
-        format_var = tk.StringVar(dialog, "png" if self.look else "tiff")
+        format_var = tk.StringVar(dialog)
         half = tk.BooleanVar(dialog, False)
-        for title, variable, values in (
-            ("Photos", scope, ("Current photo", "All imported photos")),
-            ("Treatment", mode, ("Current look", "Neutral", "All looks + LUTs")),
-            ("Format", format_var, ("tiff", "jpg", "png")),
-        ):
-            label(dialog, title, anchor="w").pack(fill="x", pady=(tokens.SPACE[2], tokens.SPACE[1]))
-            select(dialog, variable, values, tokens.DIALOG_CHARS).pack(fill="x")
-        checkbutton(dialog, "Half resolution", half).pack(anchor="w", pady=tokens.SPACE[2])
+
+        def field(title, variable, choices):
+            label(dialog, title, kind="label", anchor="w").pack(
+                fill="x", pady=(tokens.SPACE[2], tokens.SPACE[1]))
+            control = select(dialog, variable, choices, tokens.DIALOG_CHARS)
+            control.pack(fill="x")
+            return control
+
+        photos = field("Photos", scope, ("Current photo", "All imported photos")
+                       if len(self.sources) > 1 else ("Current photo",))
+        treatment = field("Treatment", mode, ("Current look", "Neutral", "All looks + LUTs"))
+        formats = field("Format", format_var, tuple(EXPORT_FORMATS))
+        checkbutton(dialog, "Half resolution", half).pack(anchor="w", pady=tokens.SPACE[3])
+
+        def update_formats(_event=None):
+            choices = ("PNG", "JPEG") if self.look and mode.get() == "Current look" else tuple(EXPORT_FORMATS)
+            formats.configure(values=choices)
+            if format_var.get() not in choices:
+                format_var.set(choices[0])
+
+        treatment.bind("<<ComboboxSelected>>", update_formats)
+        update_formats()
 
         def submit():
-            look = self.look if mode.get() == "Current look" else 0
-            if look and format_var.get() == "tiff":
-                messagebox.showinfo("Export format", "Choose PNG or JPEG for an individual color look.",
-                                    parent=dialog)
-                return
-            sources = list(self.sources) if scope.get() == "All imported photos" else [self.source]
+            sources = self.sources.copy() if scope.get() == "All imported photos" else [self.source]
             if len({source.stem.casefold() for source in sources}) != len(sources):
-                messagebox.showerror("Export failed", "Batch exports need unique photo filenames.",
+                messagebox.showerror("Export failed", "Export photos with duplicate filenames separately.",
                                      parent=dialog)
                 return
             path = filedialog.askdirectory(parent=dialog, title="Select export folder")
             if not path:
                 return
             options = SimpleNamespace(white_balance=BALANCE[self.wb.get()], ev=self.ev.get(),
-                                      half_size=half.get(), format=format_var.get(),
+                                      half_size=half.get(), format=EXPORT_FORMATS[format_var.get()],
                                       looks=mode.get() == "All looks + LUTs")
-            dialog.destroy()
-            self.status.set(f"Exporting {len(sources)} photo(s)…")
-            self.export_button.configure(state="disabled")
+            look = self.look if mode.get() == "Current look" else 0
+            dismiss()
+            self.set_status(f"Exporting {len(sources)} photo(s)…", "secondary")
+            self.export_button.state(["disabled"])
             self.export_job = self.executor.submit(export_photos, sources, Path(path), options, look)
-            self.window.after(tokens.MOTION_MS["export_poll"], self.poll_export, len(sources), path)
+            self.window.after(tokens.MOTION_MS["export_poll"], self.poll_export, len(sources), Path(path))
 
-        button(dialog, "Choose folder and export…", submit, primary=True).pack(fill="x", pady=(tokens.SPACE[1], 0))
+        divider(dialog).pack(fill="x", pady=(0, tokens.SPACE[3]))
+        actions = frame(dialog)
+        actions.pack(fill="x")
+        button(actions, "Choose folder…", submit, primary=True).pack(side="right")
+        button(actions, "Cancel", dismiss).pack(side="right", padx=(0, tokens.SPACE[2]))
         apply_colors(dialog, self.palette)
+        photos.focus_set()
 
     def poll_export(self, count, path):
         if not self.export_job.done():
             self.window.after(tokens.MOTION_MS["export_poll"], self.poll_export, count, path)
             return
         job, self.export_job = self.export_job, None
-        self.export_button.configure(state="normal")
+        self.export_button.state(["!disabled"])
         try:
             failures = job.result()
         except Exception as error:
-            self.status.set("Export failed")
+            self.set_status("Export failed", "danger")
             messagebox.showerror("Export failed", str(error), parent=self.window)
             return
-        self.status.set(f"Exported {count - len(failures)} of {count} photo(s) to {path}")
+        completed = count - len(failures)
+        if completed:
+            role = "warning" if failures else "success"
+            self.set_status(f"Exported {completed} of {count} photo(s) to {path.name or path}", role)
+        else:
+            self.set_status("Export failed", "danger")
         if failures:
             messagebox.showerror("Export errors", "\n".join(failures), parent=self.window)
 
     def close(self):
         if self.export_job is not None and not self.export_job.done():
-            self.status.set("Export in progress. Close the window after it finishes.")
+            self.set_status("Export in progress. Close the window after it finishes.", "warning")
             return
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.window.destroy()

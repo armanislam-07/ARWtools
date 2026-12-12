@@ -41,7 +41,7 @@ Export the selected photo or all imported photos using the current adjustments. 
 
 ![RX100 Studio export dialog showing photo scope, treatment, format, and resolution options](docs/screenshots/rx100-studio-export.png)
 
-For UI contributions, follow the [desktop design constitution](DESIGN.md).
+For UI contributions, follow the [desktop design constitution](DESIGN.md). [Compare the old and redesigned workspaces](docs/screenshots/ui-before-after.png).
 
 ### Windows setup
 

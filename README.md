@@ -35,9 +35,13 @@ The desktop workspace requires a Python build with Tk support. It opens with the
 
 Use the **Theme** picker in the top toolbar to change the workspace colors. [See the theme guide](docs/themes.md).
 
+Use **⌘O** on macOS or **Ctrl+O** elsewhere to import, and **⌘E** or **Ctrl+E** to open Export. Tab to the selected look and use the arrow keys to browse presets. Focus the preview and use the arrow keys to pan when zoomed in.
+
 Export the selected photo or all imported photos using the current adjustments. Neutral exports support 16-bit TIFF, JPEG, and PNG. An individual color look exports as JPEG or PNG. **All looks + LUTs** also writes five graded PNGs, a comparison sheet, and reusable LUTs. Choose an empty destination or a new folder for repeat exports.
 
 ![RX100 Studio export dialog showing photo scope, treatment, format, and resolution options](docs/screenshots/rx100-studio-export.png)
+
+For UI contributions, follow the [desktop design constitution](DESIGN.md).
 
 ### Windows setup
 

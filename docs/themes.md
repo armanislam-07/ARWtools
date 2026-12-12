@@ -1,7 +1,7 @@
 # Change the RX100 Studio theme
 
 1. Open RX100 Studio.
-2. Open the **Theme** dropdown in the top toolbar, next to **Import files**.
+2. Open the **Theme** dropdown in the top toolbar, next to **Export**.
 3. Select one of the available themes.
 
 The workspace updates as soon as you pick a theme, and RX100 Studio remembers your choice when you reopen it. Select **Studio** to return to the default appearance.
@@ -16,7 +16,7 @@ The default charcoal workspace with lavender accents.
 
 ### Neon Circuit
 
-An inset workspace with thin panel borders, pale mint accents, and a soft blue-violet glow around the photo in Fit view. The filename and exposure readout use monospaced type.
+A midnight-blue workspace with pale mint accents.
 
 ![RX100 Studio workspace with the Neon Circuit theme selected](screenshots/theme-neon-circuit.png)
 

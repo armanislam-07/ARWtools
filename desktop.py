@@ -13,21 +13,11 @@ from PIL import Image, ImageCms, ImageFilter, ImageOps, ImageTk
 from develop import collect_sources, decode_raw, develop, write_output
 from grade import LUT_SIZE, STYLES, build_luts
 
+import design_tokens as tokens
+from ui_components import (apply_colors, button, checkbutton, configure_styles, divider,
+                           frame, heading, label, scrollbar, select, themed)
+
 ROOT = Path(__file__).resolve().parent
-THEMES = {
-    "Studio": dict(base="#141419", panel="#1e1e26", control="#292933", border="#343440",
-                   text="#f0eff6", muted="#aaa9bc", accent="#b4a2ff", hover="#c8bbff",
-                   selection="#52436f", viewer="#101015", accent_text="#141419"),
-    "Neon Circuit": dict(base="#090a11", panel="#131520", control="#1b1f30", border="#30364c",
-                         text="#f0f2ff", muted="#a2aac3", accent="#c3ffdd", hover="#e0ffef",
-                         selection="#273555", viewer="#0a0c17", accent_text="#0c2019"),
-    "Darkroom": dict(base="#181411", panel="#251e19", control="#362a22", border="#503d2e",
-                     text="#fcf0e2", muted="#c3ab95", accent="#f2b977", hover="#ffd39e",
-                     selection="#684630", viewer="#100d0b", accent_text="#25160d"),
-}
-DEFAULT_THEME = "Studio"
-FUTURISTIC_THEME = "Neon Circuit"
-FONT = "TkDefaultFont"
 LOOKS = ("Neutral", "Warm Golden", "Cool Editorial", "Teal & Amber", "Faded Film", "Black & White")
 BALANCE = {"As shot": "camera", "Auto": "auto", "Daylight": "daylight"}
 
@@ -46,51 +36,8 @@ def read_theme(path):
     try:
         name = path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
-        return DEFAULT_THEME
-    return name if name in THEMES else DEFAULT_THEME
-
-
-def themed(widget, **roles):
-    widget.theme_roles = roles
-    return widget
-
-
-def apply_colors(widget, palette):
-    if roles := getattr(widget, "theme_roles", None):
-        widget.configure(**{option: palette[role] for option, role in roles.items()})
-    for child in widget.winfo_children():
-        apply_colors(child, palette)
-
-
-def frame(parent, *, surface="panel", **kwargs):
-    return themed(tk.Frame(parent, **kwargs), bg=surface)
-
-
-def label(parent, text="", *, color="text", bg="panel", size=11, bold=False, **kwargs):
-    widget = tk.Label(parent, text=text, font=(FONT, size, "bold" if bold else "normal"), **kwargs)
-    return themed(widget, bg=bg, fg=color)
-
-
-def button(parent, text, action, *, primary=False):
-    return ttk.Button(parent, text=text, command=action, cursor="hand2",
-                      style="Accent.TButton" if primary else "Studio.TButton")
-
-
-@lru_cache(maxsize=1)
-def preview_glow():
-    image = Image.new("RGB", (96, 64))
-    pixels = []
-    for row in range(image.height):
-        y = row / (image.height - 1)
-        for column in range(image.width):
-            x = column / (image.width - 1)
-            violet = max(0, 1 - 3 * ((x - .25) ** 2 + (y - .85) ** 2)) ** 2
-            blue = max(0, 1 - 3 * ((x - .82) ** 2 + (y - .18) ** 2)) ** 2
-            pixels.append((round(10 + 21 * violet + 4 * blue),
-                           round(12 + 9 * violet + 17 * blue),
-                           round(23 + 39 * violet + 35 * blue)))
-    image.putdata(pixels)
-    return image
+        return tokens.DEFAULT_THEME
+    return name if name in tokens.THEMES else tokens.DEFAULT_THEME
 
 
 @lru_cache(maxsize=1)
@@ -103,7 +50,7 @@ def make_preview(source, wb, ev):
     rgb = decode_raw(source, white_balance=wb, ev=ev, half_size=True)
     image = Image.fromarray(rgb)
     image.thumbnail((1800, 1400), Image.Resampling.LANCZOS)
-    thumb = ImageOps.fit(image, (116, 64), Image.Resampling.LANCZOS)
+    thumb = ImageOps.fit(image, tokens.LOOK_THUMB, Image.Resampling.LANCZOS)
     return image, [thumb if lut is None else thumb.filter(lut) for lut in filters()]
 
 
@@ -136,14 +83,13 @@ class Workspace:
     def __init__(self, window):
         self.window = window
         window.title("RX100 Studio")
-        window.geometry("1240x800")
-        window.minsize(1000, 680)
+        window.geometry("{}x{}".format(*tokens.WINDOW_DEFAULT))
+        window.minsize(*tokens.WINDOW_MINIMUM)
         themed(window, bg="base")
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.sources = []
         self.source = None
         self.image = self.graded = self.viewer_photo = None
-        self.preview_background = self.preview_background_size = None
         self.look = 0
         self.before = False
         self.preview_job = self.preview_delay = self.rendered_key = None
@@ -170,7 +116,7 @@ class Workspace:
 
     @property
     def palette(self):
-        return THEMES[self.theme.get()]
+        return tokens.THEMES[self.theme.get()]
 
     def change_theme(self, _event):
         self.apply_theme()
@@ -183,177 +129,199 @@ class Workspace:
                                    parent=self.window)
 
     def apply_theme(self):
-        colors = self.palette
-        style = self.style
-        for name, background, foreground in (
-            ("Studio.TButton", colors["control"], colors["text"]),
-            ("Accent.TButton", colors["accent"], colors["accent_text"]),
-        ):
-            style.configure(name, background=background, foreground=foreground,
-                            bordercolor=background, lightcolor=background,
-                            darkcolor=background, padding=(11, 6))
-            style.map(name, background=[("disabled", colors["control"]), ("active", colors["hover"])],
-                      foreground=[("disabled", colors["muted"]), ("active", colors["accent_text"])])
-        style.configure("Studio.TCombobox", fieldbackground=colors["control"],
-                        background=colors["control"], foreground=colors["text"],
-                        arrowcolor=colors["accent"], bordercolor=colors["border"],
-                        lightcolor=colors["border"], darkcolor=colors["border"])
-        style.map("Studio.TCombobox", fieldbackground=[("readonly", colors["control"])],
-                  foreground=[("readonly", colors["text"])],
-                  selectbackground=[("readonly", colors["selection"])],
-                  selectforeground=[("readonly", colors["text"])])
-        for orientation in ("Vertical", "Horizontal"):
-            style.configure(f"Studio.{orientation}.TScrollbar", background=colors["control"],
-                            troughcolor=colors["base"], arrowcolor=colors["muted"],
-                            bordercolor=colors["border"], lightcolor=colors["border"],
-                            darkcolor=colors["border"])
-        apply_colors(self.window, colors)
-        self.layout_theme()
-        self.highlight_look()
-        self.canvas.itemconfigure("preview-message", fill=colors["muted"])
-        self.draw_preview_frame()
-
-    def layout_theme(self):
-        futuristic = self.theme.get() == FUTURISTIC_THEME
-        gutter = 8 if futuristic else 0
-        self.toolbar.pack_configure(padx=gutter, pady=(gutter, gutter or 1))
-        self.footer.pack_configure(padx=gutter, pady=(gutter or 1, gutter))
-        self.body.pack_configure(padx=gutter)
-        for panel in self.panels:
-            panel.configure(highlightthickness=int(futuristic),
-                            highlightbackground=self.palette["border"],
-                            highlightcolor=self.palette["border"])
-        library, _, inspector = self.panels
-        library.grid_configure(padx=(0, gutter or 1))
-        inspector.grid_configure(padx=(gutter or 1, 0))
-        library.configure(width=184 if futuristic else 205)
-        inspector.configure(width=224 if futuristic else 244)
-        self.exposure.configure(font=("TkFixedFont" if futuristic else FONT, 11))
-        self.filename.configure(font=("TkFixedFont" if futuristic else FONT, 11))
-
-    def combo(self, parent, variable, values, width=15):
-        return ttk.Combobox(parent, textvariable=variable, values=values, width=width,
-                            state="readonly", style="Studio.TCombobox")
+        configure_styles(self.style, self.palette)
+        apply_colors(self.window, self.palette)
+        self.color_status()
+        self.canvas.itemconfigure("preview-message", fill=self.palette[self.preview_role])
 
     def build(self):
-        top = frame(self.window, padx=16, pady=10)
-        self.toolbar = top
-        top.pack(fill="x", pady=(0, 1))
-        label(top, "RX", bg="accent", color="accent_text", size=14, bold=True, padx=8, pady=4).pack(side="left")
-        label(top, "RX100 Studio", size=16, bold=True).pack(side="left", padx=(10, 22))
-        label(top, "Develop", color="accent", bold=True).pack(side="left")
-        self.export_button = button(top, "Export…", self.export_dialog, primary=True)
-        self.export_button.pack(side="right")
-        button(top, "Import files…", self.import_files).pack(side="right", padx=8)
-        picker = self.combo(top, self.theme, tuple(THEMES), 13)
-        picker.pack(side="right", padx=(5, 6))
-        picker.bind("<<ComboboxSelected>>", self.change_theme)
-        label(top, "Theme", color="muted").pack(side="right")
-
-        footer = frame(self.window, padx=14, pady=5)
-        self.footer = footer
-        footer.pack(side="bottom", fill="x", pady=(1, 0))
-        label(footer, textvariable=self.status, color="muted", size=10).pack(side="left")
-        label(footer, "Sony ARW  /  sRGB", color="muted", size=10).pack(side="right")
-
+        self.build_toolbar()
+        self.build_status()
         body = frame(self.window, surface="base")
-        self.body = body
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
-        library = frame(body, width=205)
-        library.grid(row=0, column=0, sticky="nsew", padx=(0, 1))
-        library.pack_propagate(False)
-        self.heading(library, "Project")
-        controls = frame(library)
-        controls.pack(fill="x", padx=10, pady=(0, 10))
-        button(controls, "Add folder…", self.import_folder).pack(fill="x")
-        self.count = label(library, "0 photos", color="muted", anchor="w")
-        self.count.pack(fill="x", padx=12, pady=(0, 7))
-        listing = frame(library)
-        listing.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        self.library = themed(
-            tk.Listbox(listing, bd=0, highlightthickness=0, activestyle="none",
-                       exportselection=False, font=(FONT, 12)),
-            bg="panel", fg="text", selectbackground="selection", selectforeground="text",
-        )
-        self.library.pack(side="left", fill="both", expand=True)
-        scroll = ttk.Scrollbar(listing, command=self.library.yview, style="Studio.Vertical.TScrollbar")
-        scroll.pack(side="right", fill="y")
-        self.library.configure(yscrollcommand=scroll.set)
-        self.library.bind("<<ListboxSelect>>", self.select_photo)
+        self.project = self.build_project(body)
+        self.build_viewer(body)
+        self.inspector = self.build_inspector(body)
+        self.layout_width = None
+        self.window.bind("<Configure>", self.resize)
 
+    def build_toolbar(self):
+        top = frame(self.window, padx=tokens.TOOLBAR_PADDING[0], pady=tokens.TOOLBAR_PADDING[1])
+        top.pack(fill="x")
+        divider(self.window).pack(fill="x")
+        label(top, "RX100 Studio", kind="page").pack(side="left")
+        button(top, "Import files…", self.import_files).pack(side="left", padx=tokens.SPACE[4])
+        self.export_button = button(top, "Export…", self.export_dialog, primary=True)
+        self.export_button.pack(side="right")
+        picker = select(top, self.theme, tuple(tokens.THEMES), tokens.THEME_CHARS)
+        picker.pack(side="right", padx=tokens.SPACE[3])
+        picker.bind("<<ComboboxSelected>>", self.change_theme)
+        label(top, "Theme", color="secondary").pack(side="right")
+
+    def build_status(self):
+        footer = frame(self.window, padx=tokens.STATUS_PADDING[0], pady=tokens.STATUS_PADDING[1])
+        footer.pack(side="bottom", fill="x")
+        divider(self.window).pack(side="bottom", fill="x")
+        self.status_role = "muted"
+        self.status_label = label(footer, textvariable=self.status, kind="caption", color="muted",
+                                  anchor="w", width=1)
+        label(footer, "Sony ARW / sRGB", kind="metadata", color="muted").pack(side="right")
+        self.status_label.pack(side="left", fill="x", expand=True, padx=(0, tokens.SPACE[3]))
+
+    def color_status(self):
+        self.status_label.configure(fg=self.palette[self.status_role])
+
+    def build_project(self, body):
+        project = frame(body, width=tokens.RAIL_WIDTH[1])
+        project.grid(row=0, column=0, sticky="nsew", padx=(0, tokens.BORDER))
+        project.pack_propagate(False)
+        heading(project, "Project")
+        button(project, "Add folder…", self.import_folder).pack(
+            fill="x", padx=tokens.SPACE[3], pady=(0, tokens.SPACE[3]))
+        self.count = label(project, "0 photos", kind="caption", color="muted", anchor="w")
+        self.count.pack(fill="x", padx=tokens.SPACE[3], pady=(0, tokens.SPACE[2]))
+        listing = frame(project)
+        listing.pack(fill="both", expand=True, padx=tokens.SPACE[2], pady=(0, tokens.SPACE[2]))
+        listing.rowconfigure(0, weight=1)
+        listing.columnconfigure(0, weight=1)
+        self.library = themed(
+            tk.Listbox(listing, bd=0, highlightthickness=tokens.FOCUS_BORDER, activestyle="none",
+                       exportselection=False, font=tokens.TYPE["body"].tk),
+            bg="panel", fg="text", selectbackground="selection", selectforeground="text",
+            highlightbackground="panel", highlightcolor="focus",
+        )
+        self.library.grid(row=0, column=0, sticky="nsew")
+        vertical = scrollbar(listing, self.library.yview)
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal = scrollbar(listing, self.library.xview, "horizontal")
+        self.library.configure(yscrollcommand=vertical.set,
+                               xscrollcommand=lambda first, last: self.show_scrollbar(
+                                   horizontal, first, last, row=1))
+        self.library.bind("<<ListboxSelect>>", self.select_photo)
+        return project
+
+    @staticmethod
+    def show_scrollbar(bar, first, last, *, row):
+        bar.set(first, last)
+        if float(first) == 0 and float(last) == 1:
+            bar.grid_remove()
+        else:
+            bar.grid(row=row, column=0, sticky="ew")
+
+    def build_viewer(self, body):
         center = frame(body)
         center.grid(row=0, column=1, sticky="nsew")
-        viewer = frame(center, padx=12, pady=8)
+        viewer = frame(center, padx=tokens.SPACE[3], pady=tokens.SPACE[2])
         viewer.pack(fill="x")
-        label(viewer, "Preview", bold=True).pack(side="left")
+        label(viewer, "Preview", kind="section").pack(side="left")
         self.before_button = button(viewer, "Show neutral", self.toggle_before)
-        self.before_button.pack(side="right", padx=(8, 0))
-        zoom = self.combo(viewer, self.zoom, ("Fit", "50%", "100%", "200%"), 6)
+        self.before_button.pack(side="right", padx=(tokens.SPACE[2], 0))
+        zoom = select(viewer, self.zoom, ("Fit", "50%", "100%", "200%"), tokens.ZOOM_CHARS)
         zoom.pack(side="right")
         zoom.bind("<<ComboboxSelected>>", lambda _: self.draw())
-        self.canvas = themed(tk.Canvas(center, highlightthickness=0), bg="viewer")
+        self.preview_role = "muted"
+        self.canvas = themed(tk.Canvas(center, highlightthickness=tokens.FOCUS_BORDER, takefocus=True),
+                             bg="viewer", highlightbackground="viewer", highlightcolor="focus")
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _: self.draw())
-        self.canvas.bind("<ButtonPress-1>", lambda event: self.canvas.scan_mark(event.x, event.y))
+        self.canvas.bind("<ButtonPress-1>", self.start_pan)
         self.canvas.bind("<B1-Motion>", lambda event: self.canvas.scan_dragto(event.x, event.y, gain=1))
-        self.filename = label(center, textvariable=self.file_label, color="muted", anchor="w",
-                              padx=12, pady=7)
-        self.filename.pack(fill="x")
+        for key, horizontal, step in (("Left", True, -1), ("Right", True, 1),
+                                      ("Up", False, -1), ("Down", False, 1)):
+            self.canvas.bind(f"<{key}>", lambda _, x=horizontal, delta=step: self.pan(x, delta))
+        label(center, textvariable=self.file_label, kind="metadata", color="secondary",
+              anchor="w", width=1, padx=tokens.SPACE[3], pady=tokens.SPACE[2]).pack(fill="x")
+        divider(center).pack(fill="x")
         self.build_looks(center)
 
-        inspector = frame(body, width=244)
-        self.panels = library, center, inspector
-        inspector.grid(row=0, column=2, sticky="nsew", padx=(1, 0))
+    def start_pan(self, event):
+        self.canvas.focus_set()
+        self.canvas.scan_mark(event.x, event.y)
+
+    def pan(self, horizontal, step):
+        view = self.canvas.xview_scroll if horizontal else self.canvas.yview_scroll
+        view(step, "units")
+        return "break"
+
+    def build_inspector(self, body):
+        inspector = frame(body, width=tokens.INSPECTOR_WIDTH[1])
+        inspector.grid(row=0, column=2, sticky="nsew", padx=(tokens.BORDER, 0))
         inspector.pack_propagate(False)
-        self.heading(inspector, "Adjustments")
-        fields = frame(inspector, padx=14)
+        heading(inspector, "Adjustments")
+        fields = frame(inspector, padx=tokens.SPACE[3])
         fields.pack(fill="x")
-        label(fields, "White balance", anchor="w").pack(fill="x", pady=(4, 7))
-        wb = self.combo(fields, self.wb, tuple(BALANCE))
+        label(fields, "White balance", kind="label", anchor="w").pack(fill="x", pady=(0, tokens.SPACE[2]))
+        wb = select(fields, self.wb, tuple(BALANCE))
         wb.pack(fill="x")
         wb.bind("<<ComboboxSelected>>", lambda _: self.schedule_preview())
+        divider(fields).pack(fill="x", pady=tokens.SPACE[4])
         row = frame(fields)
-        row.pack(fill="x", pady=(20, 2))
-        label(row, "Exposure").pack(side="left")
-        self.exposure = label(row, "+0.00 EV", color="accent")
+        row.pack(fill="x")
+        label(row, "Exposure", kind="label").pack(side="left")
+        self.exposure = label(row, "+0.00 EV", kind="mono", color="accent")
         self.exposure.pack(side="right")
         exposure = tk.Scale(fields, from_=-2, to=3, resolution=.05, orient="horizontal",
                             variable=self.ev, command=self.exposure_changed, showvalue=False,
-                            highlightthickness=0, bd=0)
-        themed(exposure, bg="panel", fg="text", troughcolor="control",
-               activebackground="accent").pack(fill="x")
-        button(fields, "Reset adjustments", self.reset).pack(fill="x", pady=(18, 0))
+                            highlightthickness=tokens.FOCUS_BORDER, bd=0, takefocus=True)
+        themed(exposure, bg="panel", fg="text", troughcolor="control", activebackground="accent",
+               highlightbackground="panel", highlightcolor="focus").pack(fill="x", pady=tokens.SPACE[2])
+        button(fields, "Reset adjustments", self.reset).pack(fill="x", pady=(tokens.SPACE[3], 0))
+        return inspector
 
-    def heading(self, parent, title):
-        label(parent, title, bold=True, anchor="w", padx=12, pady=12).pack(fill="x")
+    def resize(self, event):
+        if event.widget is not self.window:
+            return
+        width_class = int(event.width >= tokens.COMPACT_WIDTH)
+        if self.layout_width == width_class:
+            return
+        self.layout_width = width_class
+        self.project.configure(width=tokens.RAIL_WIDTH[width_class])
+        self.inspector.configure(width=tokens.INSPECTOR_WIDTH[width_class])
 
     def build_looks(self, center):
-        self.heading(center, "Looks")
-        strip = themed(tk.Canvas(center, height=100, highlightthickness=0), bg="panel")
-        strip.pack(fill="x")
-        scroll = ttk.Scrollbar(center, orient="horizontal", command=strip.xview,
-                               style="Studio.Horizontal.TScrollbar")
-        scroll.pack(fill="x")
-        strip.configure(xscrollcommand=scroll.set)
-        cards = frame(strip, padx=10, pady=1)
-        strip.create_window((0, 0), anchor="nw", window=cards)
-        cards.bind("<Configure>", lambda _: strip.configure(scrollregion=strip.bbox("all")))
+        heading(center, "Looks")
+        shelf = frame(center)
+        shelf.pack(fill="x", padx=tokens.SPACE[3], pady=(0, tokens.SPACE[2]))
+        shelf.columnconfigure(0, weight=1)
+        self.strip = themed(tk.Canvas(shelf, height=tokens.LOOK_HEIGHT, highlightthickness=0), bg="panel")
+        self.strip.grid(row=0, column=0, sticky="ew")
+        scroll = scrollbar(shelf, self.strip.xview, "horizontal")
+        self.strip.configure(xscrollcommand=lambda first, last: self.show_scrollbar(scroll, first, last, row=1))
+        cards = frame(self.strip)
+        self.strip.create_window((0, 0), anchor="nw", window=cards)
+        cards.bind("<Configure>", lambda _: self.strip.configure(scrollregion=self.strip.bbox("all")))
         self.cards = []
+        self.placeholder = tk.PhotoImage(master=self.window, width=tokens.LOOK_THUMB[0],
+                                         height=tokens.LOOK_THUMB[1])
         for index, name in enumerate(LOOKS):
-            card = frame(cards, surface="control", highlightthickness=1, width=120, height=92)
-            card.pack(side="left", padx=(0, 8))
-            card.pack_propagate(False)
-            thumbnail = label(card, bg="control")
-            thumbnail.pack(pady=(2, 0))
-            title = label(card, name, bg="control", size=10)
-            title.pack(side="bottom", pady=4)
-            for widget in (card, thumbnail, title):
-                widget.configure(cursor="hand2")
-                widget.bind("<Button-1>", lambda _, selected=index: self.choose_look(selected))
-            self.cards.append((card, thumbnail))
-        self.choose_look(0)
+            card = button(cards, name, lambda selected=index: self.choose_look(selected),
+                          image=self.placeholder, compound="top")
+            card.image = None
+            card.pack(side="left", padx=(0, tokens.SPACE[2]))
+            card.bind("<FocusIn>", lambda _, item=card: self.show_look(item))
+            for key, target in (("Left", (index - 1) % len(LOOKS)), ("Right", (index + 1) % len(LOOKS)),
+                                ("Home", 0), ("End", len(LOOKS) - 1)):
+                card.bind(f"<{key}>", lambda _, selected=target: self.focus_look(selected))
+            self.cards.append(card)
+        self.highlight_look()
+
+    def focus_look(self, index):
+        self.choose_look(index)
+        self.cards[index].focus_set()
+        return "break"
+
+    def show_look(self, card):
+        start = self.strip.canvasx(0)
+        width = self.strip.winfo_width()
+        x = card.winfo_x()
+        end = x + card.winfo_width()
+        total = self.strip.bbox("all")[2]
+        if x < start:
+            self.strip.xview_moveto(x / total)
+        elif end > start + width:
+            self.strip.xview_moveto((end - width) / total)
 
     def import_files(self):
         paths = filedialog.askopenfilenames(parent=self.window, title="Import Sony RAW files",
@@ -394,9 +362,9 @@ class Workspace:
         self.source = source
         self.file_label.set(self.source.name)
         self.image = self.graded = None
-        for _, thumbnail in self.cards:
-            thumbnail.configure(image="")
-            thumbnail.image = None
+        for card in self.cards:
+            card.configure(image=self.placeholder)
+            card.image = None
         self.draw()
         self.schedule_preview()
 
@@ -418,7 +386,7 @@ class Workspace:
             return
         if self.preview_delay is not None:
             self.window.after_cancel(self.preview_delay)
-        self.preview_delay = self.window.after(180, self.start_preview)
+        self.preview_delay = self.window.after(tokens.MOTION_MS["preview_debounce"], self.start_preview)
 
     def start_preview(self):
         self.preview_delay = None
@@ -428,11 +396,11 @@ class Workspace:
         if self.export_job is None:
             self.status.set(f"Developing {self.source.name}…")
         self.preview_job = self.executor.submit(make_preview, *key)
-        self.window.after(35, self.poll_preview, key)
+        self.window.after(tokens.MOTION_MS["preview_poll"], self.poll_preview, key)
 
     def poll_preview(self, key):
         if not self.preview_job.done():
-            self.window.after(35, self.poll_preview, key)
+            self.window.after(tokens.MOTION_MS["preview_poll"], self.poll_preview, key)
             return
         job, self.preview_job = self.preview_job, None
         if key != self.preview_key():
@@ -443,15 +411,14 @@ class Workspace:
             self.rendered_key = key
         except Exception as error:
             self.canvas.delete("all")
-            self.draw_preview_frame()
             self.canvas.create_text(self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2,
                                     text="Preview unavailable", fill=self.palette["muted"],
                                     tags=("preview-message",))
             self.status.set(f"Preview failed: {error}")
             return
-        for (_, thumbnail), picture in zip(self.cards, thumbs):
-            thumbnail.image = ImageTk.PhotoImage(picture)
-            thumbnail.configure(image=thumbnail.image)
+        for card, picture in zip(self.cards, thumbs):
+            card.image = ImageTk.PhotoImage(picture, master=self.window)
+            card.configure(image=card.image)
         self.update_grade()
         if self.export_job is None:
             self.status.set("Ready")
@@ -462,10 +429,10 @@ class Workspace:
         self.update_grade()
 
     def highlight_look(self):
-        colors = self.palette
-        for position, (card, _) in enumerate(self.cards):
-            color = colors["accent"] if position == self.look else colors["border"]
-            card.configure(highlightbackground=color, highlightcolor=color)
+        for position, card in enumerate(self.cards):
+            selected = position == self.look
+            card.configure(style="Selected.Look.TButton" if selected else "Look.TButton",
+                           takefocus=selected)
 
     def update_grade(self):
         if self.image is not None:
@@ -485,13 +452,12 @@ class Workspace:
         self.canvas.yview_moveto(0)
         image = self.image if self.before else self.graded
         if image is None:
-            self.draw_preview_frame()
             prompt = "Developing preview…" if self.source else "Import a Sony ARW to get started"
             self.canvas.create_text(width // 2, height // 2, text=prompt, fill=self.palette["muted"],
-                                    font=(FONT, 13), tags=("preview-message",))
+                                    font=tokens.TYPE["body_large"].tk, tags=("preview-message",))
             return
         if self.zoom.get() == "Fit":
-            picture = ImageOps.contain(image, (max(1, width - 32), max(1, height - 32)),
+            picture = ImageOps.contain(image, (max(1, width - 2 * tokens.VIEWER_INSET), max(1, height - 2 * tokens.VIEWER_INSET)),
                                        Image.Resampling.LANCZOS)
         else:
             scale = int(self.zoom.get().rstrip("%")) / 100
@@ -504,24 +470,6 @@ class Workspace:
                                  tags=("photo",))
         self.canvas.xview_moveto((area_width - width) / (2 * area_width))
         self.canvas.yview_moveto((area_height - height) / (2 * area_height))
-        self.draw_preview_frame()
-
-    def draw_preview_frame(self):
-        self.canvas.delete("preview-frame")
-        if self.theme.get() != FUTURISTIC_THEME or self.zoom.get() != "Fit":
-            self.preview_background = None
-            return
-        size = self.canvas.winfo_width(), self.canvas.winfo_height()
-        if self.preview_background_size != size or self.preview_background is None:
-            glow = preview_glow().resize(size, Image.Resampling.BILINEAR)
-            self.preview_background = ImageTk.PhotoImage(glow, master=self.canvas)
-            self.preview_background_size = size
-        backdrop = self.canvas.create_image(0, 0, image=self.preview_background, anchor="nw",
-                                            tags=("preview-frame",))
-        self.canvas.tag_lower(backdrop)
-        if bounds := self.canvas.bbox("photo"):
-            self.canvas.create_rectangle(*bounds, outline=self.palette["border"],
-                                         tags=("preview-frame",))
 
     def export_dialog(self):
         if self.source is None:
@@ -532,7 +480,7 @@ class Workspace:
         dialog = tk.Toplevel(self.window)
         dialog.title("Export photos")
         dialog.transient(self.window)
-        dialog.configure(padx=18, pady=14)
+        dialog.configure(padx=tokens.DIALOG_PADDING, pady=tokens.DIALOG_PADDING)
         themed(dialog, bg="panel")
         dialog.resizable(False, False)
         dialog.grab_set()
@@ -545,11 +493,9 @@ class Workspace:
             ("Treatment", mode, ("Current look", "Neutral", "All looks + LUTs")),
             ("Format", format_var, ("tiff", "jpg", "png")),
         ):
-            label(dialog, title, anchor="w").pack(fill="x", pady=(8, 4))
-            self.combo(dialog, variable, values, 24).pack(fill="x")
-        check = tk.Checkbutton(dialog, text="Half resolution", variable=half, highlightthickness=0)
-        themed(check, bg="panel", fg="text", activebackground="panel",
-               activeforeground="text", selectcolor="control").pack(anchor="w", pady=10)
+            label(dialog, title, anchor="w").pack(fill="x", pady=(tokens.SPACE[2], tokens.SPACE[1]))
+            select(dialog, variable, values, tokens.DIALOG_CHARS).pack(fill="x")
+        checkbutton(dialog, "Half resolution", half).pack(anchor="w", pady=tokens.SPACE[2])
 
         def submit():
             look = self.look if mode.get() == "Current look" else 0
@@ -572,14 +518,14 @@ class Workspace:
             self.status.set(f"Exporting {len(sources)} photo(s)…")
             self.export_button.configure(state="disabled")
             self.export_job = self.executor.submit(export_photos, sources, Path(path), options, look)
-            self.window.after(75, self.poll_export, len(sources), path)
+            self.window.after(tokens.MOTION_MS["export_poll"], self.poll_export, len(sources), path)
 
-        button(dialog, "Choose folder and export…", submit, primary=True).pack(fill="x", pady=(4, 0))
+        button(dialog, "Choose folder and export…", submit, primary=True).pack(fill="x", pady=(tokens.SPACE[1], 0))
         apply_colors(dialog, self.palette)
 
     def poll_export(self, count, path):
         if not self.export_job.done():
-            self.window.after(75, self.poll_export, count, path)
+            self.window.after(tokens.MOTION_MS["export_poll"], self.poll_export, count, path)
             return
         job, self.export_job = self.export_job, None
         self.export_button.configure(state="normal")
@@ -609,7 +555,7 @@ if __name__ == "__main__":
         try:
             while workspace.preview_job is not None or workspace.preview_delay is not None:
                 root.tk.dooneevent(0)
-            if workspace.image is None or any(not thumbnail.image for _, thumbnail in workspace.cards):
+            if workspace.image is None or any(not card.image for card in workspace.cards):
                 raise RuntimeError(f"Could not render the bundled RAW sample. {workspace.status.get()}")
         finally:
             workspace.close()

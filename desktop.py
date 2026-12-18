@@ -14,6 +14,7 @@ from develop import collect_sources, decode_raw, develop, write_output
 from grade import LUT_SIZE, STYLES, build_luts
 
 import design_tokens as tokens
+from lut_editor import LutEditor
 from ui_components import (apply_colors, button, checkbutton, configure_styles, divider,
                            frame, heading, label, modal, scrollbar, select, themed)
 
@@ -55,7 +56,7 @@ def make_preview(source, wb, ev):
     return image, [thumb if lut is None else thumb.filter(lut) for lut in filters()]
 
 
-def export_photos(sources, destination, options, look):
+def export_photos(sources, destination, options, look, custom=None):
     profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
     write = partial(write_output, overwrite=False)
     failures = []
@@ -69,10 +70,11 @@ def export_photos(sources, destination, options, look):
             if not look or options.looks:
                 develop(source, directory, options, profile, write)
             else:
-                name = f"{STYLES[look - 1][0]}.{options.format}"
+                stem, lut = custom or (STYLES[look - 1][0], filters()[look])
+                name = f"{stem}.{options.format}"
                 rgb = decode_raw(source, white_balance=options.white_balance, ev=options.ev,
                                  half_size=options.half_size)
-                image = Image.fromarray(rgb).filter(filters()[look])
+                image = Image.fromarray(rgb).filter(lut)
                 kwargs = {"quality": 95, "subsampling": 0} if options.format == "jpg" else {}
                 write(directory / name, lambda path: image.save(path, icc_profile=profile, **kwargs))
         except Exception as error:
@@ -91,6 +93,7 @@ class Workspace:
         self.sources = []
         self.source = None
         self.image = self.graded = self.viewer_photo = None
+        self.custom = {}
         self.look = 0
         self.before = False
         self.preview_job = self.preview_delay = self.rendered_key = None
@@ -297,7 +300,12 @@ class Workspace:
         self.inspector.configure(width=tokens.INSPECTOR_WIDTH[width_class])
 
     def build_looks(self, center):
-        heading(center, "Looks")
+        header = frame(center)
+        header.pack(fill="x", padx=tokens.SPACE[3], pady=tokens.SPACE[2])
+        label(header, "Looks", kind="section").pack(side="left")
+        self.create_button = button(header, "Create New LUT…", self.create_lut)
+        self.create_button.pack(side="right")
+        self.create_button.state(["disabled"])
         shelf = frame(center)
         shelf.pack(fill="x", padx=tokens.SPACE[3], pady=(0, tokens.SPACE[2]))
         shelf.columnconfigure(0, weight=1)
@@ -306,23 +314,55 @@ class Workspace:
         self.strip.grid(row=0, column=0, sticky="ew")
         scroll = scrollbar(shelf, self.strip.xview, "horizontal")
         self.strip.configure(xscrollcommand=lambda first, last: self.show_scrollbar(scroll, first, last))
-        cards = frame(self.strip)
+        self.card_row = cards = frame(self.strip)
         self.strip.create_window((0, 0), anchor="nw", window=cards)
         cards.bind("<Configure>", self.size_looks)
         self.cards = []
         self.placeholder = tk.PhotoImage(master=self.window, width=tokens.LOOK_THUMB[0],
                                          height=tokens.LOOK_THUMB[1])
-        for index, name in enumerate(LOOKS):
-            card = button(cards, name, lambda selected=index: self.focus_look(selected),
-                          image=self.placeholder, compound="top")
-            card.image = None
-            card.pack(side="left", padx=(0, tokens.SPACE[2]))
-            card.bind("<FocusIn>", lambda _, item=card: self.show_look(item))
-            for key, target in (("Left", (index - 1) % len(LOOKS)), ("Right", (index + 1) % len(LOOKS)),
-                                ("Home", 0), ("End", len(LOOKS) - 1)):
-                card.bind(f"<{key}>", lambda _, selected=target: self.focus_look(selected))
-            self.cards.append(card)
+        for name in LOOKS:
+            self.add_card(name)
         self.highlight_look()
+
+    def add_card(self, name):
+        index = len(self.cards)
+        card = button(self.card_row, name, lambda: self.focus_look(index),
+                      image=self.placeholder, compound="top")
+        card.image = None
+        card.pack(side="left", padx=(0, tokens.SPACE[2]))
+        card.bind("<FocusIn>", lambda _: self.show_look(card))
+        card.bind("<Left>", lambda _: self.focus_look((index - 1) % len(self.cards)))
+        card.bind("<Right>", lambda _: self.focus_look((index + 1) % len(self.cards)))
+        card.bind("<Home>", lambda _: self.focus_look(0))
+        card.bind("<End>", lambda _: self.focus_look(len(self.cards) - 1))
+        self.cards.append(card)
+
+    def create_lut(self):
+        if self.image is None or self.window.grab_current() is not None:
+            return
+        if self.look in self.custom:
+            _, base, settings, _ = self.custom[self.look]
+        else:
+            base, settings = LOOKS[self.look], {}
+        LutEditor(self.window, self.create_button, self.palette, self.image,
+                  LOOKS, base, settings, self.apply_lut)
+
+    def apply_lut(self, path, base, settings, lut):
+        index = next((i for i, item in self.custom.items() if item[0] == path), len(self.cards))
+        if index == len(self.cards):
+            self.add_card(path.stem)
+        self.custom[index] = path, base, settings, lut
+        self.custom_thumbnail(index)
+        self.choose_look(index)
+        self.window.after_idle(self.show_look, self.cards[index])
+        if self.export_job is None:
+            self.set_status(f"Saved and applied {path.name}", "success")
+
+    def custom_thumbnail(self, index):
+        thumb = ImageOps.fit(self.image, tokens.LOOK_THUMB, Image.Resampling.LANCZOS)
+        card = self.cards[index]
+        card.image = ImageTk.PhotoImage(thumb.filter(self.custom[index][3]), master=self.window)
+        card.configure(image=card.image)
 
     def size_looks(self, event):
         self.strip.configure(height=max(tokens.LOOK_HEIGHT, event.height),
@@ -409,6 +449,7 @@ class Workspace:
     def schedule_preview(self):
         if self.source is None:
             return
+        self.create_button.state(["disabled"])
         if self.preview_delay is not None:
             self.window.after_cancel(self.preview_delay)
         self.preview_delay = self.window.after(tokens.MOTION_MS["preview_debounce"], self.start_preview)
@@ -418,7 +459,8 @@ class Workspace:
         key = self.preview_key()
         if self.preview_job is not None:
             return
-        if key == self.rendered_key and self.image is not None:
+        if key == self.rendered_key and self.image is not None and not self.preview_error:
+            self.create_button.state(["!disabled"])
             if self.export_job is None:
                 self.set_status("Ready")
             return
@@ -451,6 +493,9 @@ class Workspace:
             if self.export_job is None:
                 self.set_status("Preview failed", "danger")
             return
+        self.create_button.state(["!disabled"])
+        for index in self.custom:
+            self.custom_thumbnail(index)
         for card, picture in zip(self.cards, thumbs):
             card.image = ImageTk.PhotoImage(picture, master=self.window)
             card.configure(image=card.image)
@@ -473,7 +518,8 @@ class Workspace:
 
     def update_grade(self):
         if self.image is not None:
-            self.graded = self.image.filter(filters()[self.look]) if self.look else self.image
+            lut = self.custom[self.look][3] if self.look in self.custom else filters()[self.look]
+            self.graded = self.image.filter(lut) if lut else self.image
         comparable = self.image is not None and self.look and not self.preview_error
         self.before_button.state(["!disabled"] if comparable else ["disabled"])
         self.draw()
@@ -585,7 +631,11 @@ class Workspace:
             dismiss()
             self.set_status(f"Exporting {len(sources)} photo(s)…", "secondary")
             self.export_button.state(["disabled"])
-            self.export_job = self.executor.submit(export_photos, sources, Path(path), options, look)
+            custom = None
+            if look in self.custom:
+                file, _, _, lut = self.custom[look]
+                custom = file.stem, lut
+            self.export_job = self.executor.submit(export_photos, sources, Path(path), options, look, custom)
             self.window.after(tokens.MOTION_MS["export_poll"], self.poll_export, len(sources), Path(path))
 
         divider(dialog).pack(fill="x", pady=(0, tokens.SPACE[3]))

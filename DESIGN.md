@@ -60,3 +60,7 @@ Use **⌘O** on macOS or **Ctrl+O** elsewhere to import and **⌘E** or **Ctrl+E
 ## Review and change governance
 
 Start with tokens and shared components, then this document and existing conventions. Describe new patterns here before using them on a screen. For each change, check all themes, keyboard focus and selection, the minimum window size, modal cancellation and the empty/loading/error states. Reuse the supported contrast roles and verify readable text on its actual surface. For source builds and platform packages, keep the bundled RAW preview smoke test working.
+
+## LUT editor
+
+LUT_EDITOR_SIZE caps the initial modal size. LUT_RAIL_WIDTH reserves room for grading controls while the preview resizes. LUT_REFRESH_MS coalesces slider changes. The comparison divider marks the boundary between neutral and graded pixels and supports pointer dragging and arrow keys.

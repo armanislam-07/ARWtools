@@ -44,11 +44,15 @@ def grade(rgb, style):
     return np.clip(adjusted, 0, 1)
 
 
-def build_luts():
+def color_grid():
     size = LUT_SIZE
     axis = np.linspace(0, 1, size)
     blue, green, red = np.meshgrid(axis, axis, axis, indexing="ij")
-    grid = np.column_stack((red.ravel(), green.ravel(), blue.ravel()))
+    return np.column_stack((red.ravel(), green.ravel(), blue.ravel()))
+
+
+def build_luts():
+    grid = color_grid()
     return [
         (name, label, grade(grid, style))
         for name, label, style in STYLES
@@ -77,11 +81,23 @@ def export_looks(image, directory, profile, write_output):
     write_output(directory / "comparison.png", lambda path: sheet.save(path, icc_profile=profile))
 
 
+def custom_lut(grid, style, strength=100, contrast=0, saturation=0, warmth=0, tint=0, fade=0):
+    rgb = grade(grid, style) if style else grid
+    rgb = (rgb - .5) * (1 + contrast / 100) + .5
+    gray = rgb @ np.array([.2126, .7152, .0722])
+    rgb += (rgb - gray[:, None]) * (saturation / 100)
+    rgb += np.array([warmth + tint / 2, -tint, -warmth + tint / 2]) / 600
+    rgb += (1 - rgb) * (fade / 400)
+    return grid + (np.clip(rgb, 0, 1) - grid) * (strength / 100)
+
+
+def save_cube(path, label, table):
+    title = " ".join(label.replace('"', "'").splitlines())
+    with path.open("w", encoding="utf-8") as stream:
+        stream.write(f'TITLE "{title}"\nLUT_3D_SIZE {LUT_SIZE}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n')
+        np.savetxt(stream, table, fmt="%.7f")
+
+
 def export_luts(directory, write_output):
     for name, label, table in build_luts():
-        def save_cube(path):
-            with path.open("w", encoding="utf-8") as stream:
-                stream.write(f'TITLE "{label}"\nLUT_3D_SIZE {LUT_SIZE}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n')
-                np.savetxt(stream, table, fmt="%.7f")
-
-        write_output(directory / f"{name}.cube", save_cube)
+        write_output(directory / f"{name}.cube", lambda path: save_cube(path, label, table))

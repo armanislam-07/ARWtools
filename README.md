@@ -37,7 +37,11 @@ Use the **Theme** picker in the top toolbar to change the workspace colors. [See
 
 Use **⌘O** on macOS or **Ctrl+O** elsewhere to import, and **⌘E** or **Ctrl+E** to open Export. Tab to the selected look and use the arrow keys to browse presets. Focus the preview and use the arrow keys to pan when zoomed in.
 
-Export the selected photo or all imported photos using the current adjustments. Neutral exports support 16-bit TIFF, JPEG, and PNG. An individual color look exports as JPEG or PNG. **All looks + LUTs** also writes five graded PNGs, a comparison sheet, and reusable LUTs. Choose an empty destination or a new folder for repeat exports.
+Choose **Create New LUT** beside Looks to refine the selected look or start from Neutral. Compare both versions in **Pair**, drag the divider in **Split**, or view either image alone. Strength blends the entire grade with Neutral. Reset clears the slider changes for the chosen starting look.
+
+**Save & apply** writes a 33³ sRGB `.cube` and adds it to Looks for this session. Select its thumbnail to use it on other photos or reopen Create New LUT to refine it. RAW exposure and white balance affect the preview and photo export only. The file remains on disk after closing Studio.
+
+Export the selected photo or all imported photos using the current adjustments. Neutral exports support 16-bit TIFF, JPEG, and PNG. An individual color look exports as JPEG or PNG. **All looks + LUTs** also writes the five built-in graded PNGs, a comparison sheet, and reusable LUTs. Choose an empty destination or a new folder for repeat exports.
 
 ![RX100 Studio export dialog showing photo scope, treatment, format, and resolution options](docs/screenshots/rx100-studio-export.png)
 

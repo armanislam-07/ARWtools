@@ -10,7 +10,7 @@ RX100 Studio is a desktop RAW development workspace. Its primary flow is **impor
 
 | Level | Definitions |
 | --- | --- |
-| Primitive | Graphite, midnight and umber color ramps with lavender, mint and amber accents. The spacing scale uses 4 px steps from 0 to 40. Radius scale is 0, 4 and 8 px. Shadows are flat for application surfaces and window-manager owned for native windows. |
+| Primitive | Graphite, midnight and umber color ramps with lavender, mint and amber accents. The spacing scale uses 4 px steps from 0 to 40. Radius scale is 0, 4, 6 and 8 px. Shadows are flat for application surfaces and window-manager owned for native windows. |
 | Semantic | Viewer, background, panel, elevated control, subtle divider, control border, primary/secondary/muted text, accent/hover/pressed/on-accent, selection, disabled, focus, success, warning and danger. Use the role that matches the element's purpose. |
 | Component | Window and rail dimensions, compact breakpoint, 1 px borders, 2 px focus outline, 16 px icon target glyph, toolbar/status/control/row/section/dialog padding and look thumbnail dimensions. Controls derive their height from typography and padding to respect platform scaling. |
 | Hierarchy | Backdrop → image → inline feedback → popup → modal. Tk manages draw order and native popup elevation. |
@@ -25,13 +25,14 @@ Use the platform UI family and platform fixed-width family. The table shows poin
 | Role | Size / weight / leading |
 | --- | --- |
 | Display | 22 / bold / 28 |
-| Page title | 17 / bold / 22 |
-| Section | 13 / bold / 18 |
+| Page title | 15 / bold / 20 |
+| Section | 11 / bold / 16 |
+| Rail heading | 9 / bold / 13 |
 | Subsection | 11 / bold / 16 |
 | Body large | 13 / regular / 18 |
-| Body | 11 / regular / 16 |
+| Body | 10 / regular / 16 |
 | Body small | 10 / regular / 14 |
-| Label | 11 / bold / 16 |
+| Label | 10 / bold / 16 |
 | Caption | 10 / regular / 14 |
 | Metadata | 10 / fixed-width regular / 14 |
 | Mono | 11 / fixed-width regular / 16 |
@@ -40,7 +41,7 @@ Use the platform UI family and platform fixed-width family. The table shows poin
 
 At standard and large sizes, keep both rails aligned to the preview and give surplus width to the image. Below 1050 px, narrow both rails while keeping import, compare, zoom and export accessible. At the 840 × 600 minimum the photo canvas shrinks first. Looks scroll horizontally inside their own region when needed. Project filenames can scroll horizontally within their list. Platform-native windows may enforce a larger practical minimum at high display scaling.
 
-The interface runs on Tk. Its flat controls use square corners and thin borders, with the native window chrome and menus handling their own shape and elevation. Reserve the radius and icon scales for components that implement them. Avoid fake translucency, gradients, decorative icons and nested cards.
+The interface runs on Tk. Buttons and selectors use a small CONTROL_RADIUS with a thin stroke. The aperture mark uses BRAND_SIZE. Use ICON_SIZE line symbols alongside text for commands. Keep native ttk behavior for focus, activation and keyboard input. Rail headings use the uppercase eyebrow style and PANEL_INSET. Slim SCROLL_SIZE tracks retain dragging and paging. Native window chrome and menus handle their own shape and elevation. Avoid fake translucency, gradients, decorative icons and nested cards.
 
 ## Components and interaction
 
@@ -56,6 +57,22 @@ The interface runs on Tk. Its flat controls use square corners and thin borders,
 | Future components | Icon buttons, search, inputs, radio controls, switches, tabs, tables, popovers, tooltips, notifications, breadcrumbs and context menus inherit shared roles and dimensions when a workflow needs them. Define their keyboard, focus, selected, hover, active, disabled and applicable busy/error states before introducing them. |
 
 Use **⌘O** on macOS or **Ctrl+O** elsewhere to import and **⌘E** or **Ctrl+E** to export. Keep shortcuts scoped to the workspace so they do not activate behind a modal. Tab order follows the toolbar, Project, Preview, Looks and Adjustments. Keep comparisons reversible. Do not overwrite files during export. Use platform file pickers for import rather than presenting unimplemented drag-and-drop. There is no destructive edit history to undo in this workspace.
+
+## Photo workspace
+
+The selected filename shares the preview toolbar with zoom and comparison. Compact toolbar controls use TOOL_PADDING, with an accent border and selection fill for active comparisons. Show neutral and Pair are mutually exclusive. Pair labels the neutral image on the left and the chosen look on the right, reserving PAIR_CAPTION above both. Keep Pair active when switching between edits. Disable comparison for Neutral, missing images and failed previews. Space in the focused preview toggles neutral. Double-click switches between Fit and 100% at the pointer. Arrow keys pan by PAN_STEP. Both sides share one zoom and position.
+
+Navigator and Histogram share the viewer surface. NAVIGATOR_HEIGHT keeps the overview level with the Looks strip. The histogram uses SCOPE_HEIGHT, switching to SHORT_HISTOGRAM below COMPACT_HEIGHT to make room for capture details. The navigator shows the full preview and outlines the visible area when cropped. Click or drag to center the view, entering 100% from Fit. The preview's keyboard controls provide the same navigation. The read-only histogram plots the full displayed preview (the edited side in Pair) from shadows to highlights. HISTOGRAM_COLORS marks the RGB channels and their overlaps consistently across themes. Use a shared square-root count scale to keep midtones readable next to clipping spikes, with guides at quarter intervals. Clear both surfaces when the image is unavailable.
+
+Sliders use a round thumb sized by SLIDER_SIZE on a TRACK_HEIGHT rail. Exposure supports arrow keys in 0.05 EV steps and labels both limits and zero. In compact windows, reduce toolbar button padding and shorten import labels. The footer shows a zoom hint when the preview is ready.
+
+The Looks strip uses LOOK_THUMB and LOOK_GAP for a single row of presets. Keep the selected card visible across resizes. Use the compact toolbar treatment for the LUT action. Reserve the filled primary action for Export. Show the selected treatment and adjustment values in the export dialog so a neutral comparison cannot be mistaken for the chosen output.
+
+### Working with the photo
+
+Project uses PROJECT_ROW and PROJECT_THUMB for a single-selection tree with a neutral thumbnail for each developed photo. Show the camera thumbnail as it loads in the background, then update with the neutral preview after development. The lower inspector shows available capture settings and omits unsupported metadata. Missing metadata never blocks development. RGB readouts sample the preview under the pointer, clearing when it leaves the image.
+
+Focus hides both rails and Looks while retaining file, zoom, comparison and export controls. The button changes to Exit focus. F toggles this mode on the focused canvas and Escape restores the workspace. Return keyboard focus to the preview. Keep the chosen look and zoom between layouts.
 
 ## Review and change governance
 

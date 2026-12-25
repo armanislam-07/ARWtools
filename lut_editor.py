@@ -9,7 +9,7 @@ from PIL import Image, ImageFilter, ImageOps, ImageTk
 import design_tokens as tokens
 from develop import write_output
 from grade import LUT_SIZE, STYLES, color_grid, custom_lut, save_cube
-from ui_components import apply_colors, button, divider, frame, label, modal, select, themed
+from ui_components import apply_colors, button, divider, frame, label, modal, select, slider, themed
 
 
 class LutEditor:
@@ -69,11 +69,7 @@ class LutEditor:
                 field.configure(text=f"{n}%" if name == "strength" else f"{n:+d}" if n else "0")
             update()
             value.trace_add("write", update)
-            scale = tk.Scale(rail, from_=low, to=100, variable=value, orient="horizontal",
-                             command=self.schedule, showvalue=False, takefocus=True,
-                             highlightthickness=tokens.FOCUS_BORDER, bd=0)
-            themed(scale, bg="panel", troughcolor="control", activebackground="accent",
-                   highlightbackground="panel", highlightcolor="focus").pack(fill="x")
+            slider(rail, value, low, 100, 1, self.schedule).pack(fill="x", pady=space[1])
         bar = frame(dialog)
         bar.pack(fill="x", pady=(0, space[2]))
         label(bar, "Preview", kind="section").pack(side="left")

@@ -2,7 +2,10 @@
 import tkinter as tk
 from tkinter import ttk
 
+from PIL import ImageTk
+
 import design_tokens as tokens
+from studio_style import configure_elements, symbol
 
 
 def themed(widget, **roles):
@@ -13,6 +16,10 @@ def themed(widget, **roles):
 def apply_colors(widget, palette):
     if roles := getattr(widget, "theme_roles", None):
         widget.configure(**{option: palette[role] for option, role in roles.items()})
+    if icon := getattr(widget, "studio_icon", None):
+        name, role = icon
+        widget.icon_photo = ImageTk.PhotoImage(symbol(name, palette[role]), master=widget)
+        widget.configure(image=widget.icon_photo)
     for child in widget.winfo_children():
         apply_colors(child, palette)
 
@@ -28,7 +35,7 @@ def label(parent, text="", *, kind="body", color="text", surface="panel", **kwar
 
 
 def heading(parent, title):
-    label(parent, title, kind="section", anchor="w").pack(
+    label(parent, title.upper(), kind="eyebrow", color="muted", anchor="w").pack(
         fill="x", padx=tokens.SECTION_PADDING[0], pady=tokens.SECTION_PADDING[1])
 
 
@@ -36,17 +43,39 @@ def divider(parent):
     return frame(parent, surface="divider", height=tokens.BORDER)
 
 
-def button(parent, text, action, *, primary=False, **kwargs):
-    style = "Primary.TButton" if primary else "Studio.TButton"
+def button(parent, text, action, *, primary=False, compact=False, icon=None, **kwargs):
+    style = "Primary.TButton" if primary else "Tool.TButton" if compact else "Studio.TButton"
+    if compact:
+        kwargs.setdefault("width", 0)
     widget = ttk.Button(parent, text=text, command=action, style=style, **kwargs)
+    if icon:
+        widget.studio_icon = (icon, "accent_text" if primary else "secondary")
+        widget.configure(compound="left", text="  " + text)
     widget.bind("<Return>", lambda _: widget.invoke())
     return widget
+
+
+def slider(parent, variable, low, high, step, changed):
+    """Use a native scale with discrete steps for both dragging and keys."""
+    def move(value):
+        value = min(high, max(low, round(float(value) / step) * step))
+        variable.set(round(value, 6))
+        changed()
+        return "break"
+
+    control = ttk.Scale(parent, variable=variable, from_=low, to=high, orient="horizontal",
+                        takefocus=True, command=move, style="Studio.Horizontal.TScale")
+    for key, delta in (("Left", -step), ("Right", step), ("Down", -step), ("Up", step)):
+        control.bind(f"<{key}>", lambda _, d=delta: move(variable.get() + d))
+    control.bind("<Home>", lambda _: move(low))
+    control.bind("<End>", lambda _: move(high))
+    return control
 
 
 def select(parent, variable, values, width=None):
     options = {} if width is None else {"width": width}
     return ttk.Combobox(parent, textvariable=variable, values=values, state="readonly",
-                        style="Studio.TCombobox", **options)
+                        style="Studio.TCombobox", font=tokens.TYPE["body"].tk, **options)
 
 
 def scrollbar(parent, view, orientation="vertical"):
@@ -77,43 +106,20 @@ def modal(parent, title, return_focus):
 
 
 def configure_styles(style, colors):
-    for name, surface, foreground, border, padding in (
-        ("Studio.TButton", "control", "text", "border", tokens.CONTROL_PADDING),
-        ("Primary.TButton", "accent", "accent_text", "accent", tokens.CONTROL_PADDING),
-        ("Look.TButton", "panel", "secondary", "divider", tokens.CARD_PADDING),
-        ("Selected.Look.TButton", "selection", "text", "accent", tokens.CARD_PADDING),
-    ):
-        style.configure(name, font=tokens.TYPE["label" if name == "Primary.TButton" else "body"].tk,
-                        background=colors[surface], foreground=colors[foreground],
-                        bordercolor=colors[border], lightcolor=colors[surface],
-                        darkcolor=colors[surface], focuscolor=colors["focus"],
-                        focusthickness=tokens.FOCUS_BORDER, padding=padding)
-        style.map(name, background=[("disabled", colors["panel"]), ("pressed", colors["pressed"]),
-                                    ("active", colors["hover" if surface == "accent" else "control"])],
-                  foreground=[("disabled", colors["disabled"]), ("pressed", colors["text"]),
-                              ("active", colors[foreground])],
-                  bordercolor=[("focus", colors["focus"]), ("active", colors["accent"])])
-    style.configure("Studio.TCombobox", font=tokens.TYPE["body"].tk,
-                    fieldbackground=colors["control"], background=colors["control"],
-                    foreground=colors["text"], arrowcolor=colors["secondary"],
-                    bordercolor=colors["border"], lightcolor=colors["control"],
-                    darkcolor=colors["control"], padding=tokens.SELECT_PADDING)
-    style.map("Studio.TCombobox", fieldbackground=[("readonly", colors["control"])],
-              foreground=[("readonly", colors["text"])],
-              selectbackground=[("readonly", colors["selection"])],
-              selectforeground=[("readonly", colors["text"])],
-              bordercolor=[("focus", colors["focus"]), ("active", colors["accent"])])
+    configure_elements(style, colors)
+    style.configure("Project.Treeview", background=colors["panel"], fieldbackground=colors["panel"],
+                    foreground=colors["text"], borderwidth=0, rowheight=tokens.PROJECT_ROW,
+                    font=tokens.TYPE["body"].tk)
+    style.layout("Project.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+    style.configure("Project.Treeview.Item", padding=(tokens.SPACE[2], 0))
+    style.layout("Project.Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
+        ("Treeitem.image", {"side": "left", "sticky": ""}),
+        ("Treeitem.text", {"side": "left", "sticky": "nswe"})]})])
+    style.map("Project.Treeview", background=[("selected", colors["selection"])],
+              foreground=[("selected", colors["text"])])
     style.configure("Studio.TCheckbutton", font=tokens.TYPE["body"].tk, background=colors["panel"],
                     foreground=colors["text"], indicatorbackground=colors["control"],
                     indicatorforeground=colors["accent"], focuscolor=colors["focus"],
                     focusthickness=tokens.FOCUS_BORDER, padding=tokens.ROW_PADDING)
     style.map("Studio.TCheckbutton", background=[("active", colors["control"])],
               foreground=[("disabled", colors["disabled"])])
-    for orientation in ("Vertical", "Horizontal"):
-        name = f"Studio.{orientation}.TScrollbar"
-        style.configure(name, background=colors["control"], troughcolor=colors["base"],
-                        arrowcolor=colors["secondary"], bordercolor=colors["divider"],
-                        lightcolor=colors["control"], darkcolor=colors["control"])
-        style.map(name, background=[("active", colors["selection"])],
-                  lightcolor=[("active", colors["selection"])],
-                  darkcolor=[("active", colors["selection"])])

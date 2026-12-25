@@ -1,10 +1,12 @@
 # Sony RX100 RAW toolchain
 
-Develop Sony RX100 `.ARW` files individually or in batches from the terminal. The pipeline uses [rawpy and LibRaw](https://pypi.org/project/rawpy/) for decoding, demosaicing, camera color conversion, and RAW orientation.
+Develop Sony RX100 `.ARW` photos in **RX100 Studio** or [process a batch from the terminal](#develop-photos). Both use [rawpy and LibRaw](https://pypi.org/project/rawpy/) for RAW decoding, demosaicing, camera color conversion, and orientation. Your original files stay intact.
 
 ## RX100 Studio
 
-![RX100 Studio on macOS showing the project bin, Teal & Amber preview, look strip, and adjustments](docs/screenshots/rx100-studio-workspace.png)
+![RX100 Studio with the Teal & Amber look, project thumbnails, RGB histogram, adjustments, and camera settings](docs/screenshots/rx100-studio-workspace.png)
+
+The screenshots show the current source build on macOS. [Run from source](#run-from-source) to try this workspace. Packaged releases may have an earlier interface.
 
 ### Download the desktop app
 
@@ -17,12 +19,6 @@ The desktop release bundles Python and the RAW processing libraries. Download th
 
 The macOS build is ad hoc signed and has no Apple notarization. The Windows executable has no publisher signature. The operating system may show a security prompt.
 
-### Build and release automation
-
-GitHub Actions runs CI for pull requests and pushes to `main`. It develops the sample RAW on Linux and builds and smoke-tests the standalone macOS and Windows apps. The ZIPs are available as artifacts on each successful workflow run for 14 days.
-
-Pushing a version tag such as `v0.2.0` runs the same checks and publishes both ZIPs to GitHub Releases after they pass. You can also run **Desktop release** manually against an existing version tag to publish it. A manual run against a branch produces workflow artifacts only.
-
 ### Run from source
 
 On macOS, follow [Setup](#setup), then open **RX100 Studio.app** from the project folder. You can also launch the desktop workspace from Terminal.
@@ -31,21 +27,49 @@ On macOS, follow [Setup](#setup), then open **RX100 Studio.app** from the projec
 .venv/bin/python desktop.py
 ```
 
-The desktop workspace requires a Python build with Tk support. It opens with the bundled example so you can try the controls immediately. Use **Import files** to select ARWs, or **Add folder** to find them in a folder and its subfolders. Select a photo in **Project**, adjust white balance and exposure, and pick a look below the preview. **Show neutral** compares the look against the same RAW adjustments. Drag the image to pan when zoomed in.
+Use a Python build with Tk support. The bundled RX100 VII photo opens automatically so you can try the editor before importing your own files.
 
-Use the **Theme** picker in the top toolbar to change the workspace colors. [See the theme guide](docs/themes.md).
+### Develop and compare
 
-Use **⌘O** on macOS or **Ctrl+O** elsewhere to import, and **⌘E** or **Ctrl+E** to open Export. Tab to the selected look and use the arrow keys to browse presets. Focus the preview and use the arrow keys to pan when zoomed in.
+1. Choose **Import files** for individual ARWs or **Add folder** to include subfolders. Select a thumbnail in **Project**.
+2. Set **White balance** and **Exposure**, then choose a preset in **Looks**. Hover over the photo to read the preview pixel’s RGB values below the histogram. **Capture** shows camera settings when available.
+3. Choose **Show neutral** to check the effect of the look with the same RAW adjustments. Choose **Pair** to compare both versions side by side. Zoom and pan stay synchronized.
+4. Double-click a detail to view it at 100%. Drag the image or use **Navigator** to move around. Double-click again to fit the photo.
 
-Choose **Create New LUT** beside Looks to refine the selected look or start from Neutral. Compare both versions in **Pair**, drag the divider in **Split**, or view either image alone. Strength blends the entire grade with Neutral. Reset clears the slider changes for the chosen starting look.
+![Pair view comparing the neutral preview and Teal & Amber at the same zoom](docs/screenshots/rx100-studio-pair.png)
 
-**Save & apply** writes a 33³ sRGB `.cube` and adds it to Looks for this session. Select its thumbnail to use it on other photos or reopen Create New LUT to refine it. RAW exposure and white balance affect the preview and photo export only. The file remains on disk after closing Studio.
+Choose [**Focus**](docs/screenshots/rx100-studio-focus.png) to hide the panels and Looks strip. **Esc** restores the workspace. The [**Theme** picker](docs/themes.md) switches between Studio, Neon Circuit, and Darkroom and remembers your choice.
 
-Export the selected photo or all imported photos using the current adjustments. Neutral exports support 16-bit TIFF, JPEG, and PNG. An individual color look exports as JPEG or PNG. **All looks + LUTs** also writes the five built-in graded PNGs, a comparison sheet, and reusable LUTs. Choose an empty destination or a new folder for repeat exports.
+| Action | Shortcut |
+| --- | --- |
+| Import files | ⌘O on macOS, Ctrl+O elsewhere |
+| Open Export | ⌘E on macOS, Ctrl+E elsewhere |
+| Toggle neutral and edited views | Space with the preview focused |
+| Toggle Focus mode | F with the preview focused |
+| Pan a zoomed preview | Arrow keys with the preview focused |
+| Browse looks | Tab to the selected look, then use ← or → |
 
-![RX100 Studio export dialog showing photo scope, treatment, format, and resolution options](docs/screenshots/rx100-studio-export.png)
+### Create a LUT
 
-For UI contributions, follow the [desktop design constitution](DESIGN.md). [Compare the old and redesigned workspaces](docs/screenshots/ui-before-after.png).
+Choose **Create LUT** beside Looks to refine the selected look or start from Neutral. Use **Pair** to compare both versions, or choose **Split** and drag the divider. **Strength** blends the grade with Neutral. **Reset** clears the slider changes for the starting look.
+
+![LUT editor showing neutral and edited previews alongside six grading sliders](docs/screenshots/rx100-studio-lut.png)
+
+**Save & apply** writes a 33³ sRGB `.cube` file and adds its thumbnail to Looks for this session. Select the thumbnail to apply it to another photo or reopen **Create LUT** to refine it. RAW exposure and white balance stay out of the LUT.
+
+### Export photos
+
+Choose **Export** and select the current photo or all imported photos. The dialog shows the white balance, exposure, and treatment that will be applied, even if you are previewing Neutral.
+
+| Treatment | Output per photo |
+| --- | --- |
+| Neutral | 16-bit TIFF, JPEG, or PNG |
+| Current color look | JPEG or PNG |
+| All looks + LUTs | Neutral in the chosen format, five graded PNGs, a comparison sheet, and five reusable LUTs |
+
+Choose a destination folder. Studio creates a subfolder for each photo and skips any that already contain files.
+
+![Export dialog showing the selected Teal & Amber look, PNG format, and half-resolution option](docs/screenshots/rx100-studio-export.png)
 
 ### Windows setup
 
@@ -60,6 +84,14 @@ For UI contributions, follow the [desktop design constitution](DESIGN.md). [Comp
    ```
 
 Run the last command again whenever you want to reopen Studio. The commands run the virtual environment's Python directly, so you can use them without activating it. If Studio reports a Tkinter error, run `.\.venv\Scripts\python.exe -m tkinter` to check that your Python installation can open a Tk window.
+
+### Build and release automation
+
+GitHub Actions runs CI for pull requests and pushes to `main`. It develops the sample RAW on Linux and builds and smoke-tests the standalone macOS and Windows apps. The ZIPs are available as artifacts on each successful workflow run for 14 days.
+
+Pushing a version tag such as `v0.2.0` runs the same checks and publishes both ZIPs to GitHub Releases after they pass. You can also run **Desktop release** manually against an existing version tag to publish it. A manual run against a branch produces workflow artifacts only.
+
+For UI contributions, follow the [desktop design guide](DESIGN.md).
 
 ## Example from the RX100 VII
 
